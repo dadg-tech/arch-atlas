@@ -1,0 +1,477 @@
+#!/usr/bin/env bash
+# arch-atlas — operator CLI for the local architecture atlas (~/arch-atlas).
+# Serves pre-built static atlas data/UI via scripts/serve.mjs (Bun), falling back to
+# stopping legacy LikeC4 dev servers. All state lives in ~/.cache/arch-atlas:
+# server.pid, server.log. start/stop/status/open are idempotent and safe to call repeatedly.
+set -u
+
+ATLAS_DIR="${ARCH_ATLAS_DIR:-$HOME/arch-atlas}"
+CACHE_DIR="${ARCH_ATLAS_CACHE_DIR:-$HOME/.cache/arch-atlas}"
+PID_FILE="$CACHE_DIR/server.pid"
+LOG_FILE="$CACHE_DIR/server.log"
+PORT="${ARCH_ATLAS_PORT:-5199}"
+HOST="127.0.0.1"
+
+usage() {
+  cat <<'EOF'
+arch-atlas — операторский CLI локального атласа архитектуры (~/arch-atlas)
+
+Использование:
+  arch-atlas start [--port 5199] [--refresh]
+                                    Запустить сервер (идемпотентно; здоровый сервер не дублируется;
+                                    --refresh пересобирает dist-data/ и dist-ui/)
+  arch-atlas stop                  Остановить сервер (идемпотентно; чужой процесс на порту не трогает)
+  arch-atlas status                Статус, PID, порт, URL и проиндексированные проекты (atlas.json)
+  arch-atlas index [project]       Пересобрать данные проекта или всех (git-индекс + LikeC4-виды + dist-data)
+  arch-atlas validate              Проверить .c4-модели и layout (likec4 validate --layout)
+  arch-atlas open [project]        Запустить сервер при необходимости и открыть в браузере
+  arch-atlas help                  Эта справка
+
+Состояние:  ~/.cache/arch-atlas/server.pid, ~/.cache/arch-atlas/server.log
+Переменные: ARCH_ATLAS_PORT=5199, ARCH_ATLAS_DIR=~/arch-atlas, ARCH_ATLAS_CACHE_DIR=~/.cache/arch-atlas
+Порт по умолчанию: http://127.0.0.1:5199/
+EOF
+}
+
+is_healthy() {
+  local port="$1"
+  curl -sf --max-time 2 -o /dev/null "http://$HOST:$port/health" 2>/dev/null && return 0
+  curl -sf --max-time 2 -o /dev/null "http://$HOST:$port/" 2>/dev/null
+}
+
+listener_pids() {
+  local port="$1"
+  lsof -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null | sort -u || true
+}
+
+pid_cmd() {
+  local pid="$1"
+  ps -p "$pid" -o command= 2>/dev/null || true
+}
+
+pid_cwd() {
+  local pid="$1"
+  lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1 || true
+}
+
+is_our_atlas_pid() {
+  local pid="$1" cmd cwd
+  cmd="$(pid_cmd "$pid")"
+  [ -n "$cmd" ] || return 1
+
+  # Current server: bun "$ATLAS_DIR/scripts/serve.mjs" --port ...
+  case "$cmd" in
+    *"$ATLAS_DIR/scripts/serve.mjs"*) return 0 ;;
+  esac
+
+  # Current server launched with a relative script path (e.g. `bun scripts/serve.mjs`)
+  # from ATLAS_DIR. Reject any other absolute path to a serve.mjs elsewhere.
+  case "$cmd" in
+    *scripts/serve.mjs*)
+      case "$cmd" in
+        */*scripts/serve.mjs*)
+          case "$cmd" in
+            *" ./scripts/serve.mjs"*|*" scripts/serve.mjs"*) ;;
+            *) return 1 ;;
+          esac
+          ;;
+      esac
+      cwd="$(pid_cwd "$pid")"
+      [ "$cwd" = "$ATLAS_DIR" ]
+      return $?
+      ;;
+  esac
+
+  # Legacy LikeC4 dev server inside ATLAS_DIR (or started with our title).
+  case "$cmd" in
+    *likec4*) ;;
+    *) return 1 ;;
+  esac
+  case "$cmd" in
+    *"$ATLAS_DIR"*|*"DADG Arch Atlas"*) return 0 ;;
+  esac
+  cwd="$(pid_cwd "$pid")"
+  [ "$cwd" = "$ATLAS_DIR" ]
+}
+
+is_our_atlas_http() {
+  local port="$1" headers
+  headers="$(curl -s --max-time 2 -D - -o /dev/null "http://$HOST:$port/" 2>/dev/null || true)"
+  if printf '%s\n' "$headers" | grep -qiE '^x-atlas-server:[[:space:]]*dadg-arch-atlas'; then
+    return 0
+  fi
+  if curl -sf --max-time 2 "http://$HOST:$port/health" 2>/dev/null | grep -qiE '"server"[[:space:]]*:[[:space:]]*"dadg-arch-atlas"'; then
+    return 0
+  fi
+  curl -sf --max-time 2 "http://$HOST:$port/" 2>/dev/null | grep -qiE 'id="likec4-root"|DADG Arch Atlas'
+}
+
+read_pid_file() {
+  [ -f "$PID_FILE" ] || return 1
+  local pid
+  pid="$(tr -dc '0-9' < "$PID_FILE" 2>/dev/null || true)"
+  [ -n "$pid" ] || return 1
+  printf '%s\n' "$pid"
+}
+
+list_projects() {
+  local projects_dir="$ATLAS_DIR/projects" d slug file found=0
+  if [ ! -d "$projects_dir" ]; then
+    echo "  (no projects directory at $projects_dir)"
+    return 0
+  fi
+  for d in "$projects_dir"/*/; do
+    [ -d "$d" ] || continue
+    found=1
+    slug="$(basename "$d")"
+    file="$d/atlas.json"
+    if [ ! -f "$file" ]; then
+      echo "  - $slug: not indexed (no atlas.json; run: arch-atlas index $slug)"
+      continue
+    fi
+    if command -v bun >/dev/null 2>&1; then
+      bun -e '
+        const fs = require("fs");
+        const [file, slug] = process.argv.slice(1);
+        try {
+          const data = JSON.parse(fs.readFileSync(file, "utf8"));
+          const parts = [];
+          for (const [key, value] of Object.entries(data)) {
+            if (value === null || !["string", "number", "boolean"].includes(typeof value)) continue;
+            const text = String(value);
+            parts.push(key + "=" + (text.length > 64 ? text.slice(0, 61) + "..." : text));
+            if (parts.length >= 7) break;
+          }
+          console.log("  - " + slug + ": " + (parts.length ? parts.join(" ") : "indexed"));
+        } catch (error) {
+          console.log("  - " + slug + ": atlas.json is unreadable (" + error.message + ")");
+        }
+      ' "$file" "$slug" 2>/dev/null || echo "  - $slug: atlas.json present (could not parse)"
+    else
+      echo "  - $slug: atlas.json present ($(wc -c < "$file" | tr -d ' ') bytes)"
+    fi
+  done
+  [ "$found" -eq 1 ] || echo "  (no projects)"
+}
+
+run_build() {
+  local builder="$ATLAS_DIR/scripts/build-atlas.mjs"
+  if [ ! -f "$builder" ]; then
+    echo "arch-atlas: builder not found: $builder" >&2
+    return 1
+  fi
+  local build_args=()
+  if [ -f "$ATLAS_DIR/ui/main.tsx" ]; then
+    echo "arch-atlas: building atlas data and UI (bun scripts/build-atlas.mjs)..."
+  else
+    echo "arch-atlas: building atlas data (bun scripts/build-atlas.mjs --data-only)..."
+    build_args=(--data-only)
+  fi
+  if [ "${#build_args[@]}" -gt 0 ]; then
+    (cd "$ATLAS_DIR" && bun scripts/build-atlas.mjs "${build_args[@]}")
+  else
+    (cd "$ATLAS_DIR" && bun scripts/build-atlas.mjs)
+  fi
+}
+
+cmd_start() {
+  local refresh=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --port)
+        [ $# -ge 2 ] || { echo "arch-atlas: --port requires a value" >&2; exit 2; }
+        PORT="$2"; shift 2 ;;
+      --port=*) PORT="${1#--port=}"; shift ;;
+      --refresh) refresh=1; shift ;;
+      -h|--help) usage; exit 0 ;;
+      *) echo "arch-atlas: unknown option for start: $1" >&2; exit 2 ;;
+    esac
+  done
+  case "$PORT" in
+    ''|*[!0-9]*) echo "arch-atlas: invalid port: $PORT" >&2; exit 2 ;;
+  esac
+
+  mkdir -p "$CACHE_DIR"
+  local url="http://$HOST:$PORT/"
+  local pid tracked busy
+
+  # Idempotent: an already healthy arch-atlas server on this port is left untouched.
+  if is_healthy "$PORT"; then
+    pid="$(listener_pids "$PORT" | head -n 1)"
+    tracked="$(read_pid_file || true)"
+    if [ -n "$pid" ] && ! is_our_atlas_pid "$pid"; then
+      echo "arch-atlas: port $PORT is serving an unrelated process (pid $pid: $(pid_cmd "$pid")); refusing to claim it." >&2
+      exit 1
+    fi
+    if [ -z "$pid" ] && ! is_our_atlas_http "$PORT"; then
+      echo "arch-atlas: port $PORT is serving an unrelated HTTP service; refusing to claim it." >&2
+      exit 1
+    fi
+    if [ -z "$pid" ] && [ -n "$tracked" ] && kill -0 "$tracked" 2>/dev/null && is_our_atlas_pid "$tracked"; then
+      pid="$tracked"
+    fi
+    if [ -n "$pid" ] && ! [ -f "$PID_FILE" ] && is_our_atlas_pid "$pid"; then
+      printf '%s\n' "$pid" > "$PID_FILE"
+    fi
+    if [ "$refresh" -eq 1 ]; then
+      run_build || echo "arch-atlas: warning: build failed; server keeps serving previous files" >&2
+    fi
+    echo "arch-atlas: already running${pid:+ (pid $pid)} at $url"
+    exit 0
+  fi
+
+  busy="$(listener_pids "$PORT" | head -n 1)"
+  if [ -n "$busy" ]; then
+    echo "arch-atlas: port $PORT is in use by pid $busy but $url did not answer HTTP 200; not starting a duplicate." >&2
+    exit 1
+  fi
+
+  if [ ! -d "$ATLAS_DIR" ]; then
+    echo "arch-atlas: workspace not found: $ATLAS_DIR" >&2
+    exit 1
+  fi
+
+  if [ ! -f "$ATLAS_DIR/scripts/serve.mjs" ]; then
+    echo "arch-atlas: server not found: $ATLAS_DIR/scripts/serve.mjs" >&2
+    exit 1
+  fi
+
+  # Build only when artifacts are missing or --refresh was requested; otherwise start instantly.
+  if [ "$refresh" -eq 1 ] || [ ! -f "$ATLAS_DIR/dist-data/projects.json" ] || [ ! -f "$ATLAS_DIR/dist-ui/index.html" ]; then
+    if ! run_build; then
+      if [ ! -f "$ATLAS_DIR/dist-data/projects.json" ]; then
+        echo "arch-atlas: build failed and dist-data/projects.json is missing; cannot start" >&2
+        exit 1
+      fi
+      echo "arch-atlas: warning: build-atlas.mjs failed; continuing with existing atlas data" >&2
+    fi
+  fi
+
+  echo "arch-atlas: starting atlas server at $url (log: $LOG_FILE)"
+  (
+    cd "$ATLAS_DIR" || exit 1
+    exec nohup bun "$ATLAS_DIR/scripts/serve.mjs" --port "$PORT" </dev/null >>"$LOG_FILE" 2>&1
+  ) &
+  local spawned_pid=$!
+  printf '%s\n' "$spawned_pid" > "$PID_FILE"
+
+  local waited=0 ready=0 pid_now
+  while [ "$waited" -lt 100 ]; do
+    if curl -sf --max-time 1 -o /dev/null "http://$HOST:$PORT/health" 2>/dev/null; then
+      ready=1
+      break
+    fi
+    if ! kill -0 "$spawned_pid" 2>/dev/null; then
+      curl -sf --max-time 1 -o /dev/null "http://$HOST:$PORT/health" 2>/dev/null && ready=1
+      break
+    fi
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+
+  if [ "$ready" -eq 1 ]; then
+    pid_now="$(listener_pids "$PORT" | head -n 1)"
+    if [ -n "$pid_now" ] && is_our_atlas_pid "$pid_now"; then
+      printf '%s\n' "$pid_now" > "$PID_FILE"
+    fi
+    echo "arch-atlas: started (pid ${pid_now:-$spawned_pid}) at $url"
+    exit 0
+  fi
+
+  echo "arch-atlas: failed to become ready within 10s; see $LOG_FILE" >&2
+  if kill -0 "$spawned_pid" 2>/dev/null && is_our_atlas_pid "$spawned_pid"; then
+    kill "$spawned_pid" 2>/dev/null || true
+  fi
+  rm -f "$PID_FILE"
+  [ -f "$LOG_FILE" ] && tail -n 20 "$LOG_FILE" >&2
+  exit 1
+}
+
+cmd_stop() {
+  case "${1:-}" in
+    -h|--help) usage; exit 0 ;;
+    "") ;;
+    *) echo "arch-atlas: unknown option for stop: $1" >&2; exit 2 ;;
+  esac
+
+  mkdir -p "$CACHE_DIR"
+  local tracked pid stopped=0
+  tracked="$(read_pid_file || true)"
+
+  if [ -n "$tracked" ] && kill -0 "$tracked" 2>/dev/null; then
+    if is_our_atlas_pid "$tracked"; then
+      kill "$tracked" 2>/dev/null || true
+      stopped=1
+    else
+      echo "arch-atlas: pid $tracked in $PID_FILE is not our atlas server ($(pid_cmd "$tracked")); leaving it alone" >&2
+    fi
+  fi
+
+  # Also catch any of our atlas listeners (scripts/serve.mjs or legacy likec4) on PORT
+  # that are not tracked (started manually or behind a wrapper PID).
+  for pid in $(listener_pids "$PORT"); do
+    [ "$pid" = "$tracked" ] && continue
+    if is_our_atlas_pid "$pid"; then
+      kill "$pid" 2>/dev/null || true
+      stopped=1
+    else
+      echo "arch-atlas: port $PORT is held by unrelated pid $pid ($(pid_cmd "$pid")); not stopping it" >&2
+    fi
+  done
+
+  if [ "$stopped" -eq 0 ]; then
+    rm -f "$PID_FILE"
+    echo "arch-atlas: not running (port $PORT is free)"
+    exit 0
+  fi
+
+  local waited=0 alive=0
+  while [ "$waited" -lt 25 ]; do
+    alive=0
+    if [ -n "$tracked" ] && kill -0 "$tracked" 2>/dev/null && is_our_atlas_pid "$tracked"; then
+      alive=1
+    fi
+    for pid in $(listener_pids "$PORT"); do
+      if is_our_atlas_pid "$pid"; then
+        alive=1
+      fi
+    done
+    [ "$alive" -eq 0 ] && break
+    sleep 0.2
+    waited=$((waited + 1))
+  done
+
+  if [ "$alive" -eq 1 ]; then
+    if [ -n "$tracked" ] && kill -0 "$tracked" 2>/dev/null && is_our_atlas_pid "$tracked"; then
+      kill -9 "$tracked" 2>/dev/null || true
+    fi
+    for pid in $(listener_pids "$PORT"); do
+      if is_our_atlas_pid "$pid"; then
+        kill -9 "$pid" 2>/dev/null || true
+      fi
+    done
+    sleep 0.2
+  fi
+
+  rm -f "$PID_FILE"
+  local remaining
+  remaining="$(listener_pids "$PORT" | tr '\n' ' ')"
+  if [ -n "${remaining// /}" ]; then
+    echo "arch-atlas: warning: port $PORT is still held by pid(s): $remaining" >&2
+    exit 1
+  fi
+  echo "arch-atlas: stopped (port $PORT is free)"
+  exit 0
+}
+
+cmd_status() {
+  local url="http://$HOST:$PORT/"
+  local healthy=0 listener tracked effective=""
+  is_healthy "$PORT" && healthy=1
+  listener="$(listener_pids "$PORT" | head -n 1)"
+  tracked="$(read_pid_file || true)"
+
+  if [ -n "$listener" ]; then
+    effective="$listener"
+  elif [ "$healthy" -eq 1 ] && [ -n "$tracked" ] && kill -0 "$tracked" 2>/dev/null && is_our_atlas_pid "$tracked"; then
+    effective="$tracked"
+  fi
+
+  if [ "$healthy" -eq 1 ]; then
+    if { [ -n "$listener" ] && is_our_atlas_pid "$listener"; } || is_our_atlas_http "$PORT"; then
+      echo "arch-atlas: running"
+    elif [ -n "$listener" ]; then
+      echo "arch-atlas: not healthy (port $PORT is held by pid $listener)"
+    else
+      echo "arch-atlas: stopped"
+    fi
+  elif [ -n "$listener" ]; then
+    echo "arch-atlas: not healthy (port $PORT is held by pid $listener)"
+  else
+    echo "arch-atlas: stopped"
+  fi
+  echo "  URL:   $url"
+  echo "  Port:  $PORT"
+  echo "  PID:   ${effective:-none}"
+  echo "  Log:   $LOG_FILE"
+  echo "  Cache: $CACHE_DIR"
+  echo "Projects ($ATLAS_DIR/projects/*/atlas.json):"
+  list_projects
+  exit 0
+}
+
+cmd_index() {
+  case "${1:-}" in
+    -h|--help) usage; exit 0 ;;
+  esac
+  local project="${1:-}" builder="$ATLAS_DIR/scripts/build-atlas.mjs"
+  if [ ! -f "$builder" ]; then
+    echo "arch-atlas: builder not found: $builder" >&2
+    exit 1
+  fi
+  if [ -z "$project" ] || [ "$project" = "--all" ] || [ "$project" = "all" ]; then
+    (cd "$ATLAS_DIR" && bun scripts/build-atlas.mjs --data-only)
+  else
+    if [ ! -d "$ATLAS_DIR/projects/$project" ]; then
+      echo "arch-atlas: unknown project '$project' (available: $(ls "$ATLAS_DIR/projects" 2>/dev/null | tr '\n' ' '))" >&2
+      exit 1
+    fi
+    (cd "$ATLAS_DIR" && bun scripts/build-atlas.mjs --data-only --project "$project")
+  fi
+}
+
+cmd_validate() {
+  case "${1:-}" in
+    -h|--help) usage; exit 0 ;;
+  esac
+  if [ ! -d "$ATLAS_DIR" ]; then
+    echo "arch-atlas: workspace not found: $ATLAS_DIR" >&2
+    exit 1
+  fi
+  (cd "$ATLAS_DIR" && bunx likec4 validate --layout)
+}
+
+cmd_open() {
+  case "${1:-}" in
+    -h|--help) usage; exit 0 ;;
+  esac
+  local project="${1:-}" url
+  if [ -n "$project" ] && [ ! -d "$ATLAS_DIR/projects/$project" ]; then
+    echo "arch-atlas: unknown project '$project' (available: $(ls "$ATLAS_DIR/projects" 2>/dev/null | tr '\n' ' '))" >&2
+    exit 1
+  fi
+  # Ensure the server is up (idempotent, does not duplicate a healthy server).
+  ( cmd_start --port "$PORT" ) || exit $?
+  if [ -n "$project" ]; then
+    url="http://$HOST:$PORT/project/$project/view/index/"
+  else
+    url="http://$HOST:$PORT/"
+  fi
+  if command -v open >/dev/null 2>&1; then
+    open "$url"
+    echo "arch-atlas: opened $url"
+  else
+    echo "$url"
+  fi
+}
+
+main() {
+  local cmd="${1:-help}"
+  [ $# -gt 0 ] && shift
+  case "$cmd" in
+    start) cmd_start "$@" ;;
+    stop) cmd_stop "$@" ;;
+    status) cmd_status "$@" ;;
+    index) cmd_index "$@" ;;
+    validate) cmd_validate "$@" ;;
+    open) cmd_open "$@" ;;
+    help|-h|--help) usage ;;
+    *)
+      echo "arch-atlas: unknown command: $cmd" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+}
+
+main "$@"

@@ -1,0 +1,152 @@
+specification {
+  // Палитра для визуальной иерархии
+  color adapter-blue #2563EB
+  color domain-emerald #059669
+  color store-amber #D97706
+  color security-rose #DC2626
+  color worker-violet #7C3AED
+  color web-sky #0284C7
+  color ext-slate #64748B
+
+  element actor {
+    notation 'Пользователь или внешний клиент'
+    style {
+      shape person
+      color slate
+    }
+  }
+
+  element system {
+    notation 'Программная система'
+    style {
+      color primary
+      opacity 12%
+    }
+  }
+
+  element container {
+    notation 'Граница рантайма / подсистема'
+    style {
+      color indigo
+      opacity 14%
+    }
+  }
+
+  element gateway {
+    notation 'Edge-прокси / шлюз'
+    style {
+      color security-rose
+    }
+  }
+
+  element webapp {
+    notation 'Веб-приложение / микро-приложение'
+    style {
+      shape browser
+      color web-sky
+    }
+  }
+
+  element adapter {
+    notation 'Входной адаптер (HTTP / MCP / Bot)'
+    style {
+      color adapter-blue
+    }
+  }
+
+  element service {
+    notation 'Прикладной сервис / слой хранения'
+    style {
+      color indigo
+    }
+  }
+
+  element domain {
+    notation 'Чистое ядро домена (0 внутренних импортов)'
+    style {
+      color domain-emerald
+    }
+  }
+
+  element worker {
+    notation 'Фоновый воркер / Edge Worker'
+    style {
+      shape queue
+      color worker-violet
+    }
+  }
+
+  element database {
+    notation 'База данных'
+    style {
+      shape cylinder
+      color store-amber
+    }
+  }
+
+  element storage {
+    notation 'Файловое / зашифрованное хранилище и локи'
+    style {
+      shape storage
+      color store-amber
+    }
+  }
+
+  element external {
+    notation 'Внешний сервис / соседняя система'
+    style {
+      color ext-slate
+      opacity 25%
+    }
+  }
+
+  // Типы связей
+  relationship sync {
+    notation 'Синхронный вызов'
+    line solid
+  }
+
+  relationship async {
+    notation 'Асинхронно / Outbox / Polling'
+    line dashed
+    color worker-violet
+  }
+
+  relationship writes {
+    notation 'Транзакционная запись'
+    line solid
+    color store-amber
+  }
+
+  relationship reads {
+    notation 'Только чтение'
+    line dotted
+    color domain-emerald
+  }
+
+  relationship security {
+    notation 'Граница авторизации / приватности / доступа'
+    line solid
+    color security-rose
+  }
+
+  // Теги для фильтрации и будущего дрифта
+  tag adr {
+    color #2563EB
+  }
+  tag security {
+    color #DC2626
+  }
+  tag privacy {
+    color #9333EA
+  }
+  tag gotcha {
+    color #D97706
+  }
+  tag boundary {
+    color #059669
+  }
+  tag optional {
+    color #64748B
+  }
+}

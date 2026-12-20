@@ -1,0 +1,16 @@
+{
+  "name": "dadg-arch-atlas",
+  "private": true,
+  "description": "Human-friendly interactive architecture & flow atlas powered by LikeC4",
+  "scripts": {
+    "start": "bun scripts/serve.mjs",
+    "build": "bun scripts/build-atlas.mjs",
+    "index": "bun scripts/build-atlas.mjs --data-only",
+    "validate": "likec4 validate --layout",
+    "test": "bun test scripts/index-git.test.mjs scripts/build-atlas.test.mjs",
+    "likec4:start": "likec4 start --port 5199 --listen 127.0.0.1 --title \"DADG Arch Atlas\" --customization ./likec4.customization.tsx"
+  },
+  "devDependencies": {
+    "likec4": "^1.62.0"
+  }
+}
