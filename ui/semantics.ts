@@ -112,7 +112,7 @@ export interface EdgeStyleLegendItem {
 }
 
 export const edgeLineLabels: Record<AtlasDiagramEdge['line'], string> = {
-  solid: 'Синхронный / запись',
+  solid: 'Синхронный / запись / доступ',
   dashed: 'Асинхронный',
   dotted: 'Чтение',
 }

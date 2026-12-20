@@ -309,6 +309,7 @@ h1, h2, h3, p { margin: 0; }
 .edge.is-dimmed:hover { opacity: .7; }
 .edge.is-muted { opacity: .42; }
 .edge.is-muted:hover { opacity: .85; }
+.edge.is-selected { opacity: 1; }
 .edge-target { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
 .edge-target:focus-visible { outline: none; }
 .edge-target:focus-visible + .edge-line { opacity: 1; stroke-width: 2.3; }
@@ -436,6 +437,7 @@ h1, h2, h3, p { margin: 0; }
   overflow: hidden;
   white-space: nowrap;
 }
+.canvas-pane[data-has-banner=true] .view-breadcrumbs { top: 52px; }
 .crumb-link {
   flex: 0 1 auto;
   min-width: 0;
@@ -483,7 +485,7 @@ h1, h2, h3, p { margin: 0; }
   pointer-events: auto;
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
   gap: 3px;
   max-width: 100%;
   padding: 3px 6px;

@@ -214,6 +214,11 @@ function FlowPlayer({ steps, step, playing, onMove, onStep, onPlay, onAll, dockR
 }) {
   const notes = step === null ? [] : [...new Set(steps[step]?.map(({ notes }) => notes).filter((note): note is string => Boolean(note)))]
   const compact = steps.length > 16
+  const activeStepRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (step === null) return
+    activeStepRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [step])
   return (
     <div className="flow-dock" ref={dockRef}>
       {notes.length > 0 && <div className="flow-notes" aria-live="polite">{notes.map((note) => <p key={note}><InlineNotes text={note} /></p>)}</div>}
@@ -223,7 +228,8 @@ function FlowPlayer({ steps, step, playing, onMove, onStep, onPlay, onAll, dockR
             const edgeLabel = edges.find((edge) => edge.label)?.label
             const title = edgeLabel ? `Шаг ${idx + 1}: ${edgeLabel}` : `Шаг ${idx + 1}`
             return (
-              <button type="button" key={idx} className={'flow-step-dot' + (step === idx ? ' is-current' : '') + (step !== null && idx < step ? ' is-visited' : '')}
+              <button type="button" key={idx} ref={step === idx ? activeStepRef : undefined}
+                className={'flow-step-dot' + (step === idx ? ' is-current' : '') + (step !== null && idx < step ? ' is-visited' : '')}
                 aria-label={`Шаг ${idx + 1}`} aria-current={step === idx ? 'step' : undefined} title={title}
                 onClick={() => onStep(idx)}>
                 {compact ? null : idx + 1}
@@ -321,7 +327,7 @@ function Workspace({ bundle, initialView, projects, bridge, onProject }: Project
   const drawerOpen = drawerMode && (left || right)
   const prevDrawerMode = useRef(drawerMode)
   const prevDrawerOpen = useRef(false)
-  const lastFocusRef = useRef<HTMLElement | null>(null)
+  const lastFocusRef = useRef<HTMLElement | SVGElement | null>(null)
   const leftSlotRef = useRef<HTMLDivElement>(null)
   const rightSlotRef = useRef<HTMLDivElement>(null)
   const drillTimer = useRef<number | null>(null)
@@ -353,8 +359,9 @@ function Workspace({ bundle, initialView, projects, bridge, onProject }: Project
     const wasOpen = prevDrawerOpen.current
     prevDrawerOpen.current = drawerOpen
     if (drawerOpen) {
-      if (!wasOpen && document.activeElement instanceof HTMLElement) {
-        lastFocusRef.current = document.activeElement
+      const active = document.activeElement
+      if (!wasOpen && (active instanceof HTMLElement || active instanceof SVGElement)) {
+        lastFocusRef.current = active
       }
       const container = right ? rightSlotRef.current : left ? leftSlotRef.current : null
       const target = container?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled), [tabindex="-1"]')
@@ -481,30 +488,36 @@ function Workspace({ bundle, initialView, projects, bridge, onProject }: Project
   const focusNode = useCallback((id: string) => {
     const target = bestView(views, view, id)
     if (!target) return
-    setViewTrail([])
+    if (target.id !== viewId) setViewTrail([])
     changeView(target.id)
     setEdgeId(null)
     setNodeId(id)
     setFocus(id)
-  }, [changeView, view, views])
+  }, [changeView, view, viewId, views])
   const onZoom = useCallback((percent: number) => {
     zoom.current = percent
     if (zoomText.current) zoomText.current.textContent = `${percent}%`
   }, [])
 
   const receive = useCallback(({ viewId: requested, nodeId: target, taskId: taskTarget }: Navigation) => {
-    setViewTrail([])
     const requestedView = views.find((item) => item.id === requested)
     if (target) {
       const destination = bestView(views, requestedView ?? view, target)
       if (destination) {
+        if (destination.id !== viewId) setViewTrail([])
         changeView(destination.id)
         chooseNode(target, true)
         setFocus(target)
-      } else if (requestedView) changeView(requestedView.id)
-    } else if (requestedView) changeView(requestedView.id)
+      } else if (requestedView) {
+        if (requestedView.id !== viewId) setViewTrail([])
+        changeView(requestedView.id)
+      }
+    } else if (requestedView) {
+      if (requestedView.id !== viewId) setViewTrail([])
+      changeView(requestedView.id)
+    }
     if (taskTarget && chronicle.tasks.some((item) => item.id === taskTarget)) chooseTask(taskTarget)
-  }, [changeView, chooseNode, chooseTask, chronicle.tasks, view, views])
+  }, [changeView, chooseNode, chooseTask, chronicle.tasks, view, viewId, views])
 
   const selection = useMemo(() => ({
     protocol: ATLAS_PROTOCOL, project: clampProject(project.slug), viewId: clampId(viewId) ?? null,
@@ -691,7 +704,7 @@ function Workspace({ bundle, initialView, projects, bridge, onProject }: Project
             <DriftStatus drift={chronicle.drift} defaultBranch={project.defaultBranch} />
           </aside>
         </div>
-        <main className="canvas-pane" data-flow={view?.kind === 'dynamic'} inert={drawerOpen}>
+        <main className="canvas-pane" data-flow={view?.kind === 'dynamic'} data-has-banner={task ? 'true' : undefined} inert={drawerOpen}>
           {view && viewTrail.length > 0 && (
             <nav className="view-breadcrumbs" aria-label="Путь углубления">
               {viewTrail.map((trailId, idx) => {

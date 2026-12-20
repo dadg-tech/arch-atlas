@@ -166,7 +166,7 @@ describe('collectEdgeLegend', () => {
       ],
     })
     expect(legend).toEqual([
-      { line: 'solid', label: 'Синхронный / запись' },
+      { line: 'solid', label: 'Синхронный / запись / доступ' },
       { line: 'dashed', label: 'Асинхронный' },
       { line: 'dotted', label: 'Чтение' },
     ])

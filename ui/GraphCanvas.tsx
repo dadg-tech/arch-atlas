@@ -41,7 +41,7 @@ function Edge({ edge, color, marker, active, selected, dimmed, muted, onSelect }
   const lines = edge.label?.split(/\r?\n/)
   const midpoint = edge.stepIndex != null && !label ? edgeMidpoint(edge.points) : null
   const badge = edge.stepIndex == null ? null
-    : label ? { x: label.x - 14, y: label.y + label.height / 2 }
+    : label ? { x: label.x - 19, y: label.y + label.height / 2 }
       : midpoint ? { x: midpoint[0], y: midpoint[1] } : null
   const ariaLabel = edge.label ? `Связь: ${edge.label}` : 'Связь'
   const select = (event: React.MouseEvent) => {
@@ -60,7 +60,7 @@ function Edge({ edge, color, marker, active, selected, dimmed, muted, onSelect }
       <path className="edge-line" d={path} markerEnd={`url(#${marker})`} strokeDasharray={edge.line === 'dashed' ? '7 5' : edge.line === 'dotted' ? '1 5' : undefined} />
       {active && <path className="edge-pulse" d={path} />}
       {label && lines && (
-        <g className="edge-label" role="button" tabIndex={0} aria-label={ariaLabel} aria-pressed={selected} onClick={select} onKeyDown={onKeyDown}>
+        <g className="edge-label" onClick={select}>
           <rect x={label.x - 6} y={label.y - 3} width={label.width + 12} height={label.height + 6} rx="6" />
           <text x={label.x + label.width / 2} y={label.y + label.height / 2 - (lines.length - 1) * 8.5} textAnchor="middle" dominantBaseline="central">
             {lines.map((line, index) => <tspan key={index} x={label.x + label.width / 2} dy={index ? 17 : 0}>{line}</tspan>)}
@@ -212,7 +212,7 @@ interface SceneProps {
 type SceneFocus =
   | { kind: 'flow'; nodes: ReadonlySet<string>; edges: ReadonlySet<string>; touched: ReadonlySet<string> | null }
   | { kind: 'touched'; touched: ReadonlySet<string> }
-  | { kind: 'edge'; edgeId: string; source: string; target: string }
+  | { kind: 'edge'; source: string; target: string }
   | { kind: 'neighborhood'; nodes: ReadonlySet<string>; edges: ReadonlySet<string> }
 
 const ignoreEdgeSelect = () => {}
@@ -232,6 +232,7 @@ const Scene = memo(function Scene({
   const edgeColors = useMemo(() => [...new Set(view.edges.map((edge) => semanticRole(edge.color, edge.kind ?? '').color))], [view])
   const neighborhood = useMemo(() => collectNeighborhood(view, selectedId), [view, selectedId])
   const selectedEdge = useMemo(() => selectedEdgeId ? view.edges.find((edge) => edge.id === selectedEdgeId) ?? null : null, [view, selectedEdgeId])
+  const selectedEdgeEndpoints = useMemo(() => new Set(selectedEdge ? [selectedEdge.source, selectedEdge.target] : []), [selectedEdge])
   const flowNodes = useMemo(() => activeEdges ? new Set(activeEdges.flatMap((edge) => [edge.source, edge.target])) : null, [activeEdges])
   const flowEdges = useMemo(() => activeEdges ? new Set(activeEdges.map((edge) => edge.id)) : null, [activeEdges])
 
@@ -240,7 +241,7 @@ const Scene = memo(function Scene({
     : touchedIds
       ? { kind: 'touched', touched: touchedIds }
       : selectedEdge
-        ? { kind: 'edge', edgeId: selectedEdge.id, source: selectedEdge.source, target: selectedEdge.target }
+        ? { kind: 'edge', source: selectedEdge.source, target: selectedEdge.target }
         : neighborhood && neighborhood.edges.size > 0
           ? { kind: 'neighborhood', nodes: neighborhood.nodes, edges: neighborhood.edges }
           : null
@@ -254,16 +255,16 @@ const Scene = memo(function Scene({
     if (focus?.kind === 'flow') {
       active = focus.nodes.has(node.id)
       touched = focus.touched?.has(node.id) ?? false
-      dimmed = leaf && !active && !touched
+      dimmed = leaf && !active && !touched && !selectedEdgeEndpoints.has(node.id)
     } else if (focus?.kind === 'touched') {
       touched = focus.touched.has(node.id)
-      dimmed = leaf && !touched
+      dimmed = leaf && !touched && !selectedEdgeEndpoints.has(node.id)
     } else if (focus?.kind === 'edge') {
       active = node.id === focus.source || node.id === focus.target
       dimmed = leaf && !active
     } else if (focus?.kind === 'neighborhood') {
       active = focus.nodes.has(node.id)
-      muted = leaf && !active
+      muted = leaf && !active && !selectedEdgeEndpoints.has(node.id)
     }
     const count = index[node.id]?.commitCount ?? 0
     const heatLevel: HeatLevel = heatmap && leaf ? computeHeatLevel(count, maxCommits) : 0
@@ -281,9 +282,7 @@ const Scene = memo(function Scene({
       {view.edges.map((edge) => {
         const active = focus?.kind === 'flow' && focus.edges.has(edge.id)
         const selected = edge.id === selectedEdgeId
-        const dimmed = focus?.kind === 'flow' ? !active
-          : focus?.kind === 'edge' ? !selected
-            : false
+        const dimmed = !selected && (focus?.kind === 'flow' ? !active : focus?.kind === 'edge')
         const muted = focus?.kind === 'neighborhood' && !focus.edges.has(edge.id)
         const color = semanticRole(edge.color, edge.kind ?? '').color
         return <Edge key={edge.id} edge={edge} color={active ? ACTIVE : color}
