@@ -1,6 +1,7 @@
 import React, { forwardRef, memo, useImperativeHandle, useLayoutEffect, useMemo, useRef } from 'react'
 import type { CSSProperties, PointerEvent, RefObject } from 'react'
-import { semanticRole } from './semantics'
+import { collectNeighborhood, computeHeatLevel, edgeMidpoint, isExternalNode, resolveNodeGlyph, semanticRole } from './semantics'
+import type { HeatLevel, NodeGlyphKind } from './semantics'
 import type { AtlasDiagramEdge, AtlasDiagramNode, AtlasView, Bounds, ChronicleNode, Point } from './types'
 
 export { semanticRole } from './semantics'
@@ -31,33 +32,102 @@ function Arrow({ id, color }: { id: string; color: string }) {
   )
 }
 
-function Edge({ edge, color, marker, active, dimmed }: {
-  edge: AtlasDiagramEdge; color: string; marker: string; active: boolean; dimmed: boolean
+function Edge({ edge, color, marker, active, selected, dimmed, muted, onSelect }: {
+  edge: AtlasDiagramEdge; color: string; marker: string; active: boolean; selected: boolean; dimmed: boolean; muted: boolean
+  onSelect: (id: string) => void
 }) {
   const path = splinePath(edge.points)
   const label = edge.labelBBox
   const lines = edge.label?.split(/\r?\n/)
+  const midpoint = edge.stepIndex != null && !label ? edgeMidpoint(edge.points) : null
+  const badge = edge.stepIndex == null ? null
+    : label ? { x: label.x - 19, y: label.y + label.height / 2 }
+      : midpoint ? { x: midpoint[0], y: midpoint[1] } : null
+  const ariaLabel = edge.label ? `Связь: ${edge.label}` : 'Связь'
+  const select = (event: React.MouseEvent) => {
+    event.stopPropagation()
+    onSelect(edge.id)
+  }
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    event.preventDefault()
+    event.stopPropagation()
+    onSelect(edge.id)
+  }
   return (
-    <g className={`edge${active ? ' is-active' : ''}${dimmed ? ' is-dimmed' : ''}`} style={{ '--tone': color } as CSSProperties}>
-      <path className="edge-target" d={path} />
+    <g className={`edge${active ? ' is-active' : ''}${selected ? ' is-selected' : ''}${dimmed ? ' is-dimmed' : ''}${muted ? ' is-muted' : ''}`} style={{ '--tone': color } as CSSProperties}>
+      <path className="edge-target" d={path} role="button" tabIndex={0} aria-label={ariaLabel} aria-pressed={selected} onClick={select} onKeyDown={onKeyDown} />
       <path className="edge-line" d={path} markerEnd={`url(#${marker})`} strokeDasharray={edge.line === 'dashed' ? '7 5' : edge.line === 'dotted' ? '1 5' : undefined} />
       {active && <path className="edge-pulse" d={path} />}
       {label && lines && (
-        <g className="edge-label">
+        <g className="edge-label" onClick={select}>
           <rect x={label.x - 6} y={label.y - 3} width={label.width + 12} height={label.height + 6} rx="6" />
           <text x={label.x + label.width / 2} y={label.y + label.height / 2 - (lines.length - 1) * 8.5} textAnchor="middle" dominantBaseline="central">
             {lines.map((line, index) => <tspan key={index} x={label.x + label.width / 2} dy={index ? 17 : 0}>{line}</tspan>)}
           </text>
         </g>
       )}
+      {badge && edge.stepIndex != null && (
+        <g className="edge-step-badge" aria-hidden="true">
+          <circle cx={badge.x} cy={badge.y} r="11" />
+          <text x={badge.x} y={badge.y} textAnchor="middle" dominantBaseline="central">{edge.stepIndex}</text>
+        </g>
+      )}
     </g>
+  )
+}
+
+function NodeGlyph({ kind }: { kind: NodeGlyphKind }) {
+  if (kind === 'default') return <span className="node-dot" />
+  const shapes: Record<Exclude<NodeGlyphKind, 'default'>, React.ReactNode> = {
+    person: (
+      <>
+        <circle cx="8" cy="4.9" r="2.6" />
+        <path d="M3 13.2c.4-2.5 2.2-4.2 5-4.2s4.6 1.7 5 4.2" />
+      </>
+    ),
+    browser: (
+      <>
+        <rect x="2" y="2.8" width="12" height="10.4" rx="2" />
+        <path d="M2 6.2h12M4.6 4.5h.01" />
+      </>
+    ),
+    queue: (
+      <>
+        <path d="M2.5 4.2h11M2.5 8h11M2.5 11.8h7" />
+      </>
+    ),
+    cylinder: (
+      <>
+        <ellipse cx="8" cy="4" rx="5" ry="2" />
+        <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4" />
+        <path d="M3 8c0 1.1 2.2 2 5 2s5-.9 5-2" />
+      </>
+    ),
+    storage: (
+      <>
+        <path d="M2.5 5.5 8 2.8l5.5 2.7v5L8 13.2 2.5 10.5Z" />
+        <path d="M2.5 5.5 8 8.2l5.5-2.7M8 8.2v5" />
+      </>
+    ),
+    external: (
+      <>
+        <path d="M9.5 2.8h3.7v3.7M13.2 2.8 8 8" />
+        <path d="M7 4.2H4.4A1.6 1.6 0 0 0 2.8 5.8v5.8a1.6 1.6 0 0 0 1.6 1.6h5.8a1.6 1.6 0 0 0 1.6-1.6V9.9" />
+      </>
+    ),
+  }
+  return (
+    <svg className="node-glyph" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {shapes[kind]}
+    </svg>
   )
 }
 
 type NodeAction = (id: string) => void
 
-function Node({ node, count, selected, touched, active, dimmed, onSelect, onNavigate }: {
-  node: AtlasDiagramNode; count: number; selected: boolean; touched: boolean; active: boolean; dimmed: boolean
+function Node({ node, count, heatLevel, selected, touched, active, dimmed, muted, onSelect, onNavigate }: {
+  node: AtlasDiagramNode; count: number; heatLevel: HeatLevel; selected: boolean; touched: boolean; active: boolean; dimmed: boolean; muted: boolean
   onSelect: NodeAction; onNavigate: NodeAction
 }) {
   const compound = node.children.length > 0
@@ -65,18 +135,21 @@ function Node({ node, count, selected, touched, active, dimmed, onSelect, onNavi
   const drill = node.navigateTo
   const classes = [
     compound ? 'graph-node graph-group' : 'graph-node graph-card',
+    !compound && isExternalNode(node.kind) && 'is-external',
     drill && 'is-drillable',
     selected && 'is-selected',
     touched && 'is-touched',
     active && 'is-active',
     dimmed && 'is-dimmed',
+    muted && 'is-muted',
   ].filter(Boolean).join(' ')
   const { x, y, width, height } = node
   const headerHeight = Math.min(height, 52)
 
   return (
-    <g className={classes} style={{ '--tone': tone } as CSSProperties}>
+    <g className={classes} style={{ '--tone': tone } as CSSProperties} data-level={compound ? Math.min(node.level, 3) : undefined} data-heat={heatLevel || undefined}>
       {compound && <rect className="group-frame" x={x} y={y} width={width} height={height} rx="14" />}
+      {compound && <rect className="group-header-bg" x={x + 1} y={y + 1} width={Math.max(0, width - 2)} height={Math.max(0, headerHeight - 1)} rx="13" />}
       <rect
         className={compound ? 'group-target' : 'card-frame'}
         x={x} y={y} width={width} height={compound ? headerHeight : height} rx="12"
@@ -93,7 +166,7 @@ function Node({ node, count, selected, touched, active, dimmed, onSelect, onNavi
       <foreignObject className="node-overlay" x={x} y={y} width={width} height={compound ? headerHeight : height}>
         <div className={compound ? 'group-content' : 'card-content'}>
           <div className="node-heading">
-            <span className="node-dot" />
+            {compound ? <span className="node-dot" /> : <NodeGlyph kind={resolveNodeGlyph(node.shape, node.kind)} />}
             <span className="node-title">{node.title}</span>
             {!!count && (
               <span className="node-count" title={`Коммитов в git-хронике: ${count}`} aria-label={`Коммитов в git-хронике: ${count}`}
@@ -127,26 +200,76 @@ interface SceneProps {
   view: AtlasView
   index: Record<string, ChronicleNode>
   selectedId: string | null
+  selectedEdgeId?: string | null
   touchedIds: ReadonlySet<string> | null
   activeEdges: AtlasDiagramEdge[] | undefined
+  heatmap?: boolean
   onSelect: NodeAction
   onNavigate: NodeAction
+  onSelectEdge?: (id: string) => void
 }
 
-const Scene = memo(function Scene({ view, index, selectedId, touchedIds, activeEdges, onSelect, onNavigate }: SceneProps) {
+type SceneFocus =
+  | { kind: 'flow'; nodes: ReadonlySet<string>; edges: ReadonlySet<string>; touched: ReadonlySet<string> | null }
+  | { kind: 'touched'; touched: ReadonlySet<string> }
+  | { kind: 'edge'; source: string; target: string }
+  | { kind: 'neighborhood'; nodes: ReadonlySet<string>; edges: ReadonlySet<string> }
+
+const ignoreEdgeSelect = () => {}
+
+const Scene = memo(function Scene({
+  view, index, selectedId, selectedEdgeId = null, touchedIds, activeEdges, heatmap = false, onSelect, onNavigate, onSelectEdge = ignoreEdgeSelect,
+}: SceneProps) {
   const { x, y, width, height } = view.bounds
   const groups = useMemo(() => view.nodes.filter((node) => node.children.length).sort((a, b) => a.level - b.level), [view])
   const leaves = useMemo(() => view.nodes.filter((node) => !node.children.length), [view])
+  const maxCommits = useMemo(() => {
+    if (!heatmap) return 0
+    let max = 0
+    for (const node of leaves) max = Math.max(max, index[node.id]?.commitCount ?? 0)
+    return max
+  }, [heatmap, leaves, index])
   const edgeColors = useMemo(() => [...new Set(view.edges.map((edge) => semanticRole(edge.color, edge.kind ?? '').color))], [view])
-  const flowNodes = activeEdges && new Set(activeEdges.flatMap((edge) => [edge.source, edge.target]))
-  const flowEdges = activeEdges && new Set(activeEdges.map((edge) => edge.id))
+  const neighborhood = useMemo(() => collectNeighborhood(view, selectedId), [view, selectedId])
+  const selectedEdge = useMemo(() => selectedEdgeId ? view.edges.find((edge) => edge.id === selectedEdgeId) ?? null : null, [view, selectedEdgeId])
+  const selectedEdgeEndpoints = useMemo(() => new Set(selectedEdge ? [selectedEdge.source, selectedEdge.target] : []), [selectedEdge])
+  const flowNodes = useMemo(() => activeEdges ? new Set(activeEdges.flatMap((edge) => [edge.source, edge.target])) : null, [activeEdges])
+  const flowEdges = useMemo(() => activeEdges ? new Set(activeEdges.map((edge) => edge.id)) : null, [activeEdges])
+
+  const focus: SceneFocus | null = flowNodes && flowEdges
+    ? { kind: 'flow', nodes: flowNodes, edges: flowEdges, touched: touchedIds ?? null }
+    : touchedIds
+      ? { kind: 'touched', touched: touchedIds }
+      : selectedEdge
+        ? { kind: 'edge', source: selectedEdge.source, target: selectedEdge.target }
+        : neighborhood && neighborhood.edges.size > 0
+          ? { kind: 'neighborhood', nodes: neighborhood.nodes, edges: neighborhood.edges }
+          : null
 
   function nodeCard(node: AtlasDiagramNode) {
-    const active = flowNodes?.has(node.id) ?? false
-    const touched = touchedIds?.has(node.id) ?? false
-    const dimmed = !node.children.length && (flowNodes ? !active && !touched : !!touchedIds && !touched)
-    return <Node key={node.id} node={node} count={index[node.id]?.commitCount ?? 0} selected={selectedId === node.id}
-      touched={touched} active={active} dimmed={dimmed} onSelect={onSelect} onNavigate={onNavigate} />
+    const leaf = !node.children.length
+    let active = false
+    let touched = false
+    let dimmed = false
+    let muted = false
+    if (focus?.kind === 'flow') {
+      active = focus.nodes.has(node.id)
+      touched = focus.touched?.has(node.id) ?? false
+      dimmed = leaf && !active && !touched && !selectedEdgeEndpoints.has(node.id)
+    } else if (focus?.kind === 'touched') {
+      touched = focus.touched.has(node.id)
+      dimmed = leaf && !touched && !selectedEdgeEndpoints.has(node.id)
+    } else if (focus?.kind === 'edge') {
+      active = node.id === focus.source || node.id === focus.target
+      dimmed = leaf && !active
+    } else if (focus?.kind === 'neighborhood') {
+      active = focus.nodes.has(node.id)
+      muted = leaf && !active && !selectedEdgeEndpoints.has(node.id)
+    }
+    const count = index[node.id]?.commitCount ?? 0
+    const heatLevel: HeatLevel = heatmap && leaf ? computeHeatLevel(count, maxCommits) : 0
+    return <Node key={node.id} node={node} count={count} heatLevel={heatLevel} selected={selectedId === node.id}
+      touched={touched} active={active} dimmed={dimmed} muted={muted} onSelect={onSelect} onNavigate={onNavigate} />
   }
 
   return (
@@ -157,11 +280,14 @@ const Scene = memo(function Scene({ view, index, selectedId, touchedIds, activeE
       </defs>
       {groups.map(nodeCard)}
       {view.edges.map((edge) => {
-        const active = flowEdges?.has(edge.id) ?? false
+        const active = focus?.kind === 'flow' && focus.edges.has(edge.id)
+        const selected = edge.id === selectedEdgeId
+        const dimmed = !selected && (focus?.kind === 'flow' ? !active : focus?.kind === 'edge')
+        const muted = focus?.kind === 'neighborhood' && !focus.edges.has(edge.id)
         const color = semanticRole(edge.color, edge.kind ?? '').color
         return <Edge key={edge.id} edge={edge} color={active ? ACTIVE : color}
           marker={active ? 'flow-arrow' : `edge-arrow-${edgeColors.indexOf(color)}`}
-          active={active} dimmed={!!flowEdges && !active} />
+          active={active} selected={selected} dimmed={dimmed} muted={muted} onSelect={onSelectEdge} />
       })}
       {leaves.map(nodeCard)}
     </svg>
