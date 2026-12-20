@@ -1,4 +1,4 @@
-import type { AtlasDiagramNode, AtlasView } from './types'
+import type { AtlasDiagramEdge, AtlasDiagramNode, AtlasView, Point } from './types'
 
 export const palette = {
   sky: '#38bdf8',
@@ -86,4 +86,49 @@ export function collectViewLegend(view: Pick<AtlasView, 'nodes'> | null | undefi
     const role = present.get(key)
     return role ? [role] : []
   })
+}
+
+export interface NodeNeighborhood {
+  nodes: ReadonlySet<string>
+  edges: ReadonlySet<string>
+}
+
+export function collectNeighborhood(view: Pick<AtlasView, 'edges'> | null | undefined, selectedNodeId: string | null): NodeNeighborhood | null {
+  if (!view || !selectedNodeId) return null
+  const nodes = new Set<string>([selectedNodeId])
+  const edges = new Set<string>()
+  for (const edge of view.edges) {
+    if (edge.source !== selectedNodeId && edge.target !== selectedNodeId) continue
+    nodes.add(edge.source)
+    nodes.add(edge.target)
+    edges.add(edge.id)
+  }
+  return { nodes, edges }
+}
+
+export interface EdgeStyleLegendItem {
+  line: AtlasDiagramEdge['line']
+  label: string
+}
+
+export const edgeLineLabels: Record<AtlasDiagramEdge['line'], string> = {
+  solid: 'Синхронный / запись',
+  dashed: 'Асинхронный',
+  dotted: 'Чтение',
+}
+
+const edgeLineOrder: AtlasDiagramEdge['line'][] = ['solid', 'dashed', 'dotted']
+
+export function collectEdgeLegend(view: Pick<AtlasView, 'edges'> | null | undefined): EdgeStyleLegendItem[] {
+  const present = new Set((view?.edges ?? []).map((edge) => edge.line))
+  return edgeLineOrder.filter((line) => present.has(line)).map((line) => ({ line, label: edgeLineLabels[line] }))
+}
+
+export function edgeMidpoint(points: Point[]): Point | null {
+  if (!points.length) return null
+  const middle = Math.floor(points.length / 2)
+  if (points.length % 2 === 1) return points[middle]
+  const [x1, y1] = points[middle - 1]
+  const [x2, y2] = points[middle]
+  return [(x1 + x2) / 2, (y1 + y2) / 2]
 }

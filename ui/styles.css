@@ -215,6 +215,8 @@ h1, h2, h3, p { margin: 0; }
 .graph-node, .edge { transition: opacity 150ms ease; }
 .graph-node.is-dimmed { opacity: .32; }
 .graph-node.is-dimmed:is(:hover, .is-selected, :focus-within) { opacity: .82; }
+.graph-node.is-muted { opacity: .55; }
+.graph-node.is-muted:is(:hover, .is-selected, :focus-within) { opacity: .92; }
 .group-frame { fill: rgba(22, 29, 39, .44); stroke: var(--tone); stroke-opacity: .34; stroke-width: 1.25; pointer-events: none; }
 .graph-group[data-level="0"] .group-frame { fill: rgba(20, 27, 37, .42); }
 .graph-group[data-level="1"] .group-frame { fill: rgba(24, 32, 44, .44); }
@@ -297,21 +299,36 @@ h1, h2, h3, p { margin: 0; }
 .edge { color: var(--tone); }
 .edge.is-dimmed { opacity: .19; }
 .edge.is-dimmed:hover { opacity: .7; }
-.edge-target { fill: none; stroke: transparent; stroke-width: 14; }
+.edge.is-muted { opacity: .42; }
+.edge.is-muted:hover { opacity: .85; }
+.edge-target { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
+.edge-target:focus-visible { outline: none; }
+.edge-target:focus-visible + .edge-line { opacity: 1; stroke-width: 2.3; }
+.edge-label { cursor: pointer; }
 .edge-line, .edge-pulse { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; pointer-events: none; }
 .edge-line { opacity: .66; }
 .edge:hover .edge-line, .edge.is-active .edge-line { opacity: 1; stroke-width: 2; }
+.edge.is-selected .edge-line { opacity: 1; stroke-width: 2.3; stroke: var(--accent); }
 .edge-pulse { stroke: #9bf3e6; stroke-width: 2.7; stroke-dasharray: 8 15; animation: flow-dash 850ms linear infinite; }
 @keyframes flow-dash { to { stroke-dashoffset: -23; } }
 .edge-label rect { fill: #111820; stroke: currentColor; stroke-opacity: .24; }
 .edge-label text { font-size: 14px; font-weight: 530; fill: #c5d1e0; pointer-events: none; }
 .edge:hover .edge-label rect, .edge.is-active .edge-label rect { stroke-opacity: .82; }
+.edge.is-selected .edge-label rect { stroke: var(--accent); stroke-opacity: .95; }
+.edge-label:focus-visible { outline: none; }
+.edge-label:focus-visible rect { stroke-opacity: .95; }
 .edge.is-active .edge-label text { fill: #a5f3e8; }
+.edge.is-selected .edge-label text { fill: #a5f3e8; }
+.edge-step-badge { pointer-events: none; }
+.edge-step-badge circle { fill: #111820; stroke: currentColor; stroke-width: 1.5; }
+.edge-step-badge text { fill: var(--ink); font-size: 11px; font-weight: 700; font-family: var(--mono); pointer-events: none; }
+.edge.is-active .edge-step-badge circle, .edge.is-selected .edge-step-badge circle { stroke: var(--accent); }
+.edge.is-active .edge-step-badge text, .edge.is-selected .edge-step-badge text { fill: var(--accent-ink); }
 .is-overview .graph-card .node-title { font-size: 33px; align-self: center; }
 .is-overview .card-content { justify-content: center; }
 .is-overview .card-content :is(.node-description, .node-tags) { display: none; }
 .is-overview .node-glyph { width: 20px; height: 20px; margin-top: 9px; }
-.is-overview .edge:not(:hover, .is-active) .edge-label { visibility: hidden; }
+.is-overview .edge:not(:hover, .is-active, .is-selected) .edge-label { visibility: hidden; }
 .is-overview .edge-line { stroke-width: 2.6; }
 .is-overview .group-frame { stroke-width: 1.6; stroke-opacity: .42; }
 
@@ -359,6 +376,12 @@ h1, h2, h3, p { margin: 0; }
 .legend-roles { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 10px; }
 .legend-roles li { display: inline-flex; align-items: center; gap: 5px; color: var(--secondary); white-space: nowrap; }
 .legend-roles i { display: block; flex: none; width: 7px; height: 7px; border-radius: 50%; }
+.legend-edges { list-style: none; margin: 0; padding: 5px 0 0; border-top: 1px solid var(--hairline); display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.legend-edges li { display: inline-flex; align-items: center; gap: 5px; color: var(--secondary); white-space: nowrap; }
+.legend-edges svg { flex: none; color: var(--muted); overflow: visible; }
+.legend-edges line { stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.legend-edges line.is-dashed { stroke-dasharray: 4 3; }
+.legend-edges line.is-dotted { stroke-dasharray: 1 3; }
 .legend-hint { border-top: 1px solid var(--hairline); padding-top: 5px; color: var(--muted); font-size: 10px; line-height: 1.4; }
 .chronicle-banner {
   position: absolute;
@@ -493,6 +516,10 @@ h1, h2, h3, p { margin: 0; }
 .clear-task { margin-top: 6px; }
 .node-detail { padding: 3px; }
 .node-detail-head { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--hairline); }
+.edge-detail-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.edge-step-pill { flex: none; border-radius: 5px; padding: 1px 5px; font: 11px/1.4 var(--mono); color: var(--accent-ink); background: var(--accent-wash); border: 1px solid rgba(45, 212, 191, .2); }
+.edge-route { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.edge-route-arrow { flex: none; color: var(--muted); }
 .id-pill, .tech-pill, .metadata-list code { max-width: 100%; background: var(--raised); color: var(--secondary); border: 1px solid var(--hairline); padding: 2px 5px; border-radius: 5px; font: 11px/1.4 var(--mono); overflow-wrap: anywhere; }
 .tech-pill { color: var(--accent-ink); }
 .metadata-list { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; margin: 0; padding: 0; }

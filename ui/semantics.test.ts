@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { semanticRole as semanticRoleFromCanvas } from './GraphCanvas'
-import { collectViewLegend, isExternalNode, resolveNodeGlyph, semanticRole } from './semantics'
-import type { AtlasDiagramNode } from './types'
+import { collectEdgeLegend, collectNeighborhood, collectViewLegend, edgeMidpoint, isExternalNode, resolveNodeGlyph, semanticRole } from './semantics'
+import type { AtlasDiagramEdge, AtlasDiagramNode } from './types'
 
 const node = (id: string, color: string, kind: string, technology?: string) => ({
   id, color, kind, technology, children: [], title: id, shape: 'rectangle', tags: [], metadata: { watchedPaths: [], kbRefs: [], adr: [] },
@@ -119,5 +119,81 @@ describe('collectViewLegend', () => {
     ])
     expect(collectViewLegend(undefined)).toEqual([])
     expect(collectViewLegend({ nodes: [] })).toEqual([])
+  })
+})
+
+const edge = (id: string, source: string, target: string, line: AtlasDiagramEdge['line'] = 'solid') => ({
+  id, source, target, line, points: [[0, 0], [10, 0]] as [number, number][], color: 'primary',
+} as AtlasDiagramEdge)
+
+describe('collectNeighborhood', () => {
+  test('returns null when view or selected node id is missing', () => {
+    expect(collectNeighborhood(null, 'api')).toBeNull()
+    expect(collectNeighborhood(undefined, 'api')).toBeNull()
+    expect(collectNeighborhood({ edges: [edge('e1', 'web', 'api')] }, null)).toBeNull()
+  })
+
+  test('collects the selected node and all incident edges in both directions', () => {
+    const neighborhood = collectNeighborhood({
+      edges: [
+        edge('e1', 'web', 'api'),
+        edge('e2', 'api', 'db'),
+        edge('e3', 'worker', 'queue'),
+        edge('e4', 'api', 'cache'),
+      ],
+    }, 'api')
+    expect(neighborhood).not.toBeNull()
+    expect([...neighborhood!.nodes].sort()).toEqual(['api', 'cache', 'db', 'web'])
+    expect([...neighborhood!.edges].sort()).toEqual(['e1', 'e2', 'e4'])
+  })
+
+  test('keeps only the selected node when it has no incident edges', () => {
+    const neighborhood = collectNeighborhood({ edges: [edge('e1', 'web', 'api')] }, 'lonely')
+    expect(neighborhood).not.toBeNull()
+    expect([...neighborhood!.nodes]).toEqual(['lonely'])
+    expect(neighborhood!.edges.size).toBe(0)
+  })
+})
+
+describe('collectEdgeLegend', () => {
+  test('returns present edge styles in canonical order, deduped, with Russian labels', () => {
+    const legend = collectEdgeLegend({
+      edges: [
+        edge('e1', 'a', 'b', 'dotted'),
+        edge('e2', 'a', 'b', 'solid'),
+        edge('e3', 'a', 'b', 'dashed'),
+        edge('e4', 'a', 'b', 'solid'),
+      ],
+    })
+    expect(legend).toEqual([
+      { line: 'solid', label: 'Синхронный / запись' },
+      { line: 'dashed', label: 'Асинхронный' },
+      { line: 'dotted', label: 'Чтение' },
+    ])
+  })
+
+  test('includes only styles present in the view and tolerates missing input', () => {
+    expect(collectEdgeLegend({ edges: [edge('e1', 'a', 'b', 'dashed')] })).toEqual([
+      { line: 'dashed', label: 'Асинхронный' },
+    ])
+    expect(collectEdgeLegend(undefined)).toEqual([])
+    expect(collectEdgeLegend(null)).toEqual([])
+    expect(collectEdgeLegend({ edges: [] })).toEqual([])
+  })
+})
+
+describe('edgeMidpoint', () => {
+  test('returns the middle point for odd-length and single-point paths', () => {
+    expect(edgeMidpoint([[0, 0], [10, 20], [30, 40]])).toEqual([10, 20])
+    expect(edgeMidpoint([[5, 6]])).toEqual([5, 6])
+  })
+
+  test('averages the two middle points for even-length paths', () => {
+    expect(edgeMidpoint([[0, 0], [10, 20], [30, 40], [50, 60]])).toEqual([20, 30])
+    expect(edgeMidpoint([[0, 0], [10, 10]])).toEqual([5, 5])
+  })
+
+  test('returns null for an empty path', () => {
+    expect(edgeMidpoint([])).toBeNull()
   })
 })

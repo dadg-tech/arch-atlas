@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { MAX_QUESTION_LENGTH } from './bridge'
-import type { AtlasCommit, AtlasDiagramNode, AtlasProjectBundle, AtlasTask } from './types'
+import { edgeLineLabels } from './semantics'
+import type { AtlasCommit, AtlasDiagramEdge, AtlasDiagramNode, AtlasProjectBundle, AtlasTask } from './types'
 
 export type InspectorTab = 'tasks' | 'node'
 
@@ -53,6 +54,7 @@ interface InspectorProps {
   chronicle: AtlasProjectBundle['chronicle']
   task: AtlasTask | undefined
   node: AtlasDiagramNode | undefined
+  edge?: AtlasDiagramEdge
   titleForNode: (id: string) => string
   tab: InspectorTab
   onTab: (tab: InspectorTab) => void
@@ -134,7 +136,32 @@ function NodeDetails({ node, chronicle, onTask, onNavigate }: Pick<InspectorProp
   )
 }
 
-export function InspectorPanel({ chronicle, node, task, titleForNode, tab, onTab, onTask, onClearTask, onFocus, onNavigate, onAsk, onClose }: InspectorProps) {
+function EdgeDetails({ edge, titleForNode, onFocus }: Pick<InspectorProps, 'titleForNode' | 'onFocus'> & { edge: AtlasDiagramEdge }) {
+  return (
+    <article className="node-detail edge-detail">
+      <div className="node-detail-head">
+        <div className="edge-detail-heading">
+          <h2>{edge.label || 'Связь'}</h2>
+          {edge.stepIndex != null && <span className="edge-step-pill">Шаг {edge.stepIndex}</span>}
+        </div>
+        <div className="chip-list">
+          <span className="tech-pill">{edgeLineLabels[edge.line]}</span>
+          {edge.kind && <span className="id-pill">{edge.kind}</span>}
+        </div>
+      </div>
+      <DetailSection title="Направление">
+        <div className="edge-route">
+          <button type="button" className="node-chip" title={edge.source} onClick={() => onFocus(edge.source)}>{titleForNode(edge.source)}</button>
+          <span className="edge-route-arrow" aria-hidden="true">→</span>
+          <button type="button" className="node-chip" title={edge.target} onClick={() => onFocus(edge.target)}>{titleForNode(edge.target)}</button>
+        </div>
+      </DetailSection>
+      {edge.notes && <DetailSection title="Описание"><p className="node-detail-description"><InlineNotes text={edge.notes} /></p></DetailSection>}
+    </article>
+  )
+}
+
+export function InspectorPanel({ chronicle, node, edge, task, titleForNode, tab, onTab, onTask, onClearTask, onFocus, onNavigate, onAsk, onClose }: InspectorProps) {
   const [search, setSearch] = useState('')
   const [storiesOnly, setStoriesOnly] = useState(false)
   const [question, setQuestion] = useState('')
@@ -152,7 +179,7 @@ export function InspectorPanel({ chronicle, node, task, titleForNode, tab, onTab
 
   useEffect(() => {
     if (list.current) list.current.scrollTop = 0
-  }, [tab, task?.id, node?.id, search, storiesOnly])
+  }, [tab, task?.id, node?.id, edge?.id, search, storiesOnly])
 
   useEffect(() => {
     if (!notice) return
@@ -204,7 +231,8 @@ export function InspectorPanel({ chronicle, node, task, titleForNode, tab, onTab
             </div>
           </>
         ) : node ? <NodeDetails key={node.id} node={node} chronicle={chronicle} onTask={onTask} onNavigate={onNavigate} />
-          : <p className="empty-note">Выберите узел на диаграмме.</p>}
+          : edge ? <EdgeDetails key={edge.id} edge={edge} titleForNode={titleForNode} onFocus={onFocus} />
+            : <p className="empty-note">Выберите узел или связь на диаграмме.</p>}
       </div>
       <div className="composer">
         {notice && <div className={'toast' + (notice.success ? '' : ' is-error')} role="status">{notice.text}</div>}
