@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { semanticRole as semanticRoleFromCanvas } from './GraphCanvas'
-import { collectViewLegend, semanticRole } from './semantics'
+import { collectViewLegend, isExternalNode, resolveNodeGlyph, semanticRole } from './semantics'
 import type { AtlasDiagramNode } from './types'
 
 const node = (id: string, color: string, kind: string, technology?: string) => ({
@@ -34,6 +34,56 @@ describe('semanticRole', () => {
 
   test('is re-exported from GraphCanvas for canvas consumers', () => {
     expect(semanticRoleFromCanvas).toBe(semanticRole)
+  })
+})
+
+describe('resolveNodeGlyph', () => {
+  test('prefers an explicit normalized shape over kind fallbacks', () => {
+    expect(resolveNodeGlyph('person', 'service')).toBe('person')
+    expect(resolveNodeGlyph(' Browser ', 'service')).toBe('browser')
+    expect(resolveNodeGlyph('queue', 'service')).toBe('queue')
+    expect(resolveNodeGlyph('cylinder', 'service')).toBe('cylinder')
+    expect(resolveNodeGlyph('storage', 'actor')).toBe('storage')
+  })
+
+  test('falls back to normalized kind keywords when shape is generic', () => {
+    expect(resolveNodeGlyph('rectangle', 'actor')).toBe('person')
+    expect(resolveNodeGlyph('rectangle', 'person')).toBe('person')
+    expect(resolveNodeGlyph('rectangle', 'webapp')).toBe('browser')
+    expect(resolveNodeGlyph('rectangle', 'web')).toBe('browser')
+    expect(resolveNodeGlyph('rectangle', 'frontend')).toBe('browser')
+    expect(resolveNodeGlyph('rectangle', 'client')).toBe('browser')
+    expect(resolveNodeGlyph('rectangle', 'worker')).toBe('queue')
+    expect(resolveNodeGlyph('rectangle', 'queue')).toBe('queue')
+    expect(resolveNodeGlyph('rectangle', 'outbox')).toBe('queue')
+    expect(resolveNodeGlyph('rectangle', 'database')).toBe('cylinder')
+    expect(resolveNodeGlyph('rectangle', 'db')).toBe('cylinder')
+    expect(resolveNodeGlyph('rectangle', 'sqlite')).toBe('cylinder')
+    expect(resolveNodeGlyph('rectangle', 'storage')).toBe('storage')
+    expect(resolveNodeGlyph('rectangle', 'store')).toBe('storage')
+    expect(resolveNodeGlyph('rectangle', 'bucket')).toBe('storage')
+    expect(resolveNodeGlyph('rectangle', 'file')).toBe('storage')
+    expect(resolveNodeGlyph('rectangle', 'external')).toBe('external')
+    expect(resolveNodeGlyph('rectangle', 'Service')).toBe('default')
+  })
+
+  test('defaults to the compact dot glyph for unknown shape and kind', () => {
+    expect(resolveNodeGlyph('rectangle', 'service')).toBe('default')
+    expect(resolveNodeGlyph('', 'unknown')).toBe('default')
+  })
+})
+
+describe('isExternalNode', () => {
+  test('matches external kinds case-insensitively', () => {
+    expect(isExternalNode('external')).toBe(true)
+    expect(isExternalNode('External')).toBe(true)
+    expect(isExternalNode('external-service')).toBe(true)
+  })
+
+  test('returns false for internal kinds and empty input', () => {
+    expect(isExternalNode('service')).toBe(false)
+    expect(isExternalNode('web')).toBe(false)
+    expect(isExternalNode('')).toBe(false)
   })
 })
 

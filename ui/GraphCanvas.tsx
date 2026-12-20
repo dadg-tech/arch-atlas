@@ -1,6 +1,7 @@
 import React, { forwardRef, memo, useImperativeHandle, useLayoutEffect, useMemo, useRef } from 'react'
 import type { CSSProperties, PointerEvent, RefObject } from 'react'
-import { semanticRole } from './semantics'
+import { isExternalNode, resolveNodeGlyph, semanticRole } from './semantics'
+import type { NodeGlyphKind } from './semantics'
 import type { AtlasDiagramEdge, AtlasDiagramNode, AtlasView, Bounds, ChronicleNode, Point } from './types'
 
 export { semanticRole } from './semantics'
@@ -54,6 +55,53 @@ function Edge({ edge, color, marker, active, dimmed }: {
   )
 }
 
+function NodeGlyph({ kind }: { kind: NodeGlyphKind }) {
+  if (kind === 'default') return <span className="node-dot" />
+  const shapes: Record<Exclude<NodeGlyphKind, 'default'>, React.ReactNode> = {
+    person: (
+      <>
+        <circle cx="8" cy="4.9" r="2.6" />
+        <path d="M3 13.2c.4-2.5 2.2-4.2 5-4.2s4.6 1.7 5 4.2" />
+      </>
+    ),
+    browser: (
+      <>
+        <rect x="2" y="2.8" width="12" height="10.4" rx="2" />
+        <path d="M2 6.2h12M4.6 4.5h.01" />
+      </>
+    ),
+    queue: (
+      <>
+        <path d="M2.5 4.2h11M2.5 8h11M2.5 11.8h7" />
+      </>
+    ),
+    cylinder: (
+      <>
+        <ellipse cx="8" cy="4" rx="5" ry="2" />
+        <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4" />
+        <path d="M3 8c0 1.1 2.2 2 5 2s5-.9 5-2" />
+      </>
+    ),
+    storage: (
+      <>
+        <path d="M2.5 5.5 8 2.8l5.5 2.7v5L8 13.2 2.5 10.5Z" />
+        <path d="M2.5 5.5 8 8.2l5.5-2.7M8 8.2v5" />
+      </>
+    ),
+    external: (
+      <>
+        <path d="M9.5 2.8h3.7v3.7M13.2 2.8 8 8" />
+        <path d="M7 4.2H4.4A1.6 1.6 0 0 0 2.8 5.8v5.8a1.6 1.6 0 0 0 1.6 1.6h5.8a1.6 1.6 0 0 0 1.6-1.6V9.9" />
+      </>
+    ),
+  }
+  return (
+    <svg className="node-glyph" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {shapes[kind]}
+    </svg>
+  )
+}
+
 type NodeAction = (id: string) => void
 
 function Node({ node, count, selected, touched, active, dimmed, onSelect, onNavigate }: {
@@ -65,6 +113,7 @@ function Node({ node, count, selected, touched, active, dimmed, onSelect, onNavi
   const drill = node.navigateTo
   const classes = [
     compound ? 'graph-node graph-group' : 'graph-node graph-card',
+    !compound && isExternalNode(node.kind) && 'is-external',
     drill && 'is-drillable',
     selected && 'is-selected',
     touched && 'is-touched',
@@ -75,8 +124,9 @@ function Node({ node, count, selected, touched, active, dimmed, onSelect, onNavi
   const headerHeight = Math.min(height, 52)
 
   return (
-    <g className={classes} style={{ '--tone': tone } as CSSProperties}>
+    <g className={classes} style={{ '--tone': tone } as CSSProperties} data-level={compound ? Math.min(node.level, 3) : undefined}>
       {compound && <rect className="group-frame" x={x} y={y} width={width} height={height} rx="14" />}
+      {compound && <rect className="group-header-bg" x={x + 1} y={y + 1} width={Math.max(0, width - 2)} height={Math.max(0, headerHeight - 1)} rx="13" />}
       <rect
         className={compound ? 'group-target' : 'card-frame'}
         x={x} y={y} width={width} height={compound ? headerHeight : height} rx="12"
@@ -93,7 +143,7 @@ function Node({ node, count, selected, touched, active, dimmed, onSelect, onNavi
       <foreignObject className="node-overlay" x={x} y={y} width={width} height={compound ? headerHeight : height}>
         <div className={compound ? 'group-content' : 'card-content'}>
           <div className="node-heading">
-            <span className="node-dot" />
+            {compound ? <span className="node-dot" /> : <NodeGlyph kind={resolveNodeGlyph(node.shape, node.kind)} />}
             <span className="node-title">{node.title}</span>
             {!!count && (
               <span className="node-count" title={`Коммитов в git-хронике: ${count}`} aria-label={`Коммитов в git-хронике: ${count}`}

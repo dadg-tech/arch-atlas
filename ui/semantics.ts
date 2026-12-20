@@ -47,6 +47,27 @@ export function semanticRole(color: string, kind = '', tech = ''): SemanticRole 
   return { key, color: palette[key], label: roleLabels[key] }
 }
 
+export type NodeGlyphKind = 'person' | 'browser' | 'queue' | 'cylinder' | 'storage' | 'external' | 'default'
+
+const shapeGlyphs = new Set<NodeGlyphKind>(['person', 'browser', 'queue', 'cylinder', 'storage'])
+
+export function resolveNodeGlyph(shape: string, kind: string): NodeGlyphKind {
+  const normalizedShape = shape.toLowerCase().trim()
+  if (shapeGlyphs.has(normalizedShape as NodeGlyphKind)) return normalizedShape as NodeGlyphKind
+  const normalizedKind = kind.toLowerCase().trim()
+  if (/^(?:actor|person)$/.test(normalizedKind)) return 'person'
+  if (/^(?:webapp|web|frontend|client)$/.test(normalizedKind)) return 'browser'
+  if (/^(?:worker|queue|outbox)$/.test(normalizedKind)) return 'queue'
+  if (/^(?:database|db|sqlite)$/.test(normalizedKind)) return 'cylinder'
+  if (/^(?:storage|store|bucket|file)$/.test(normalizedKind)) return 'storage'
+  if (/external/.test(normalizedKind)) return 'external'
+  return 'default'
+}
+
+export function isExternalNode(kind: string): boolean {
+  return /external/.test(kind.toLowerCase().trim())
+}
+
 export function collectViewLegend(view: Pick<AtlasView, 'nodes'> | null | undefined): SemanticRole[] {
   const nodes: readonly AtlasDiagramNode[] = view?.nodes ?? []
   const present = new Map<SemanticRoleKey, SemanticRole>()

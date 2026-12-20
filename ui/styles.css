@@ -215,9 +215,15 @@ h1, h2, h3, p { margin: 0; }
 .graph-node, .edge { transition: opacity 150ms ease; }
 .graph-node.is-dimmed { opacity: .32; }
 .graph-node.is-dimmed:is(:hover, .is-selected, :focus-within) { opacity: .82; }
-.group-frame { fill: rgba(22, 29, 39, .55); stroke: var(--tone); stroke-opacity: .36; stroke-dasharray: 5 4; pointer-events: none; }
+.group-frame { fill: rgba(22, 29, 39, .44); stroke: var(--tone); stroke-opacity: .34; stroke-width: 1.25; pointer-events: none; }
+.graph-group[data-level="0"] .group-frame { fill: rgba(20, 27, 37, .42); }
+.graph-group[data-level="1"] .group-frame { fill: rgba(24, 32, 44, .44); }
+.graph-group[data-level="2"] .group-frame { fill: rgba(28, 37, 51, .46); }
+.graph-group[data-level="3"] .group-frame { fill: rgba(32, 42, 58, .48); }
+.group-header-bg { fill: color-mix(in srgb, var(--tone) 8%, transparent); pointer-events: none; }
 .group-target { fill: transparent; cursor: pointer; }
 .card-frame { fill: #151c26; stroke: color-mix(in srgb, var(--tone) 32%, #252c37); stroke-width: 1; cursor: pointer; }
+.graph-card.is-external .card-frame { stroke-dasharray: 5 3; fill: rgba(21, 28, 38, .78); }
 .card-accent { stroke: var(--tone); stroke-width: 3; stroke-linecap: round; pointer-events: none; }
 .graph-node:hover .card-frame, .graph-node.is-selected .card-frame, .card-frame:focus-visible { stroke: var(--tone); stroke-width: 2; }
 .graph-node:hover .group-frame, .graph-node.is-selected .group-frame, .graph-node:focus-within .group-frame { stroke-opacity: .85; }
@@ -234,6 +240,7 @@ h1, h2, h3, p { margin: 0; }
 .card-content { flex-direction: column; gap: 7px; padding: 15px 15px 10px; }
 .node-heading { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .node-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); margin-top: 11px; }
+.node-glyph { flex: none; width: 16px; height: 16px; color: var(--tone); margin-top: 6px; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; shape-rendering: geometricPrecision; overflow: visible; }
 .node-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: 25px; line-height: 1.17; font-weight: 675; flex: 1; }
 .group-content .node-title { font-size: 21px; }
 .node-count {
@@ -303,8 +310,10 @@ h1, h2, h3, p { margin: 0; }
 .is-overview .graph-card .node-title { font-size: 33px; align-self: center; }
 .is-overview .card-content { justify-content: center; }
 .is-overview .card-content :is(.node-description, .node-tags) { display: none; }
+.is-overview .node-glyph { width: 20px; height: 20px; margin-top: 9px; }
 .is-overview .edge:not(:hover, .is-active) .edge-label { visibility: hidden; }
 .is-overview .edge-line { stroke-width: 2.6; }
+.is-overview .group-frame { stroke-width: 1.6; stroke-opacity: .42; }
 
 .canvas-legend {
   position: absolute;
