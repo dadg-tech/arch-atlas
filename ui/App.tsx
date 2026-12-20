@@ -8,7 +8,7 @@ import { GraphCanvas } from './GraphCanvas'
 import type { CanvasHandle } from './GraphCanvas'
 import { InlineNotes, InspectorPanel } from './InspectorPanel'
 import type { InspectorTab } from './InspectorPanel'
-import { collectEdgeLegend, collectViewLegend } from './semantics'
+import { collectEdgeLegend, collectViewLegend, pushViewTrail } from './semantics'
 import type { AtlasDiagramEdge, AtlasDiagramNode, AtlasProjectBundle, AtlasProjects, AtlasView, ProjectSummary } from './types'
 
 function readRoute(): { slug?: string; viewId?: string } {
@@ -168,11 +168,12 @@ function bestView(views: AtlasView[], current: AtlasView | undefined, nodeId: st
     views.find((view) => view.kind === 'element' && contains(view, nodeId)) ?? views.find((view) => contains(view, nodeId))
 }
 
-function Icon({ name }: { name: 'leftRail' | 'rightRail' | 'chronicle' | 'select' | 'topology' | 'flow' | 'fit' | 'minus' | 'plus' | 'previous' | 'next' | 'play' | 'pause' }) {
+function Icon({ name }: { name: 'leftRail' | 'rightRail' | 'chronicle' | 'heat' | 'select' | 'topology' | 'flow' | 'fit' | 'minus' | 'plus' | 'previous' | 'next' | 'play' | 'pause' }) {
   const paths = {
     leftRail: 'M2.5 3h11v10h-11zM6 3v10',
     rightRail: 'M2.5 3h11v10h-11zM10 3v10',
     chronicle: 'M8 2.5a5.5 5.5 0 1 1-5.2 3.7M2.5 2.5v3.2h3.2M8 5v3l2 1.1',
+    heat: 'M8 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6M8 2v1.6M8 12.4V14M2 8h1.6M12.4 8H14M3.8 3.8l1.1 1.1m6.2 6.2 1.1 1.1m0-8.4-1.1 1.1m-6.2 6.2-1.1 1.1',
     select: 'm4.5 6.5 3.5 3.5 3.5-3.5',
     topology: 'M2 2.5h4v4H2zM10 9.5h4v4h-4zM6 4.5h6v5',
     flow: 'M2.5 8h11m-4-4 4 4-4 4',
@@ -206,15 +207,31 @@ function DriftStatus({ drift, defaultBranch }: { drift: AtlasProjectBundle['chro
   </div>
 }
 
-function FlowPlayer({ steps, step, playing, onMove, onPlay, onAll, dockRef }: {
+function FlowPlayer({ steps, step, playing, onMove, onStep, onPlay, onAll, dockRef }: {
   steps: AtlasDiagramEdge[][]; step: number | null; playing: boolean
   dockRef: RefObject<HTMLDivElement | null>
-  onMove: (delta: number) => void; onPlay: () => void; onAll: () => void
+  onMove: (delta: number) => void; onStep: (index: number) => void; onPlay: () => void; onAll: () => void
 }) {
   const notes = step === null ? [] : [...new Set(steps[step]?.map(({ notes }) => notes).filter((note): note is string => Boolean(note)))]
+  const compact = steps.length > 16
   return (
     <div className="flow-dock" ref={dockRef}>
       {notes.length > 0 && <div className="flow-notes" aria-live="polite">{notes.map((note) => <p key={note}><InlineNotes text={note} /></p>)}</div>}
+      {steps.length > 1 && (
+        <div className={'flow-scrubber' + (compact ? ' is-compact' : '')} role="group" aria-label="Шаги потока">
+          {steps.map((edges, idx) => {
+            const edgeLabel = edges.find((edge) => edge.label)?.label
+            const title = edgeLabel ? `Шаг ${idx + 1}: ${edgeLabel}` : `Шаг ${idx + 1}`
+            return (
+              <button type="button" key={idx} className={'flow-step-dot' + (step === idx ? ' is-current' : '') + (step !== null && idx < step ? ' is-visited' : '')}
+                aria-label={`Шаг ${idx + 1}`} aria-current={step === idx ? 'step' : undefined} title={title}
+                onClick={() => onStep(idx)}>
+                {compact ? null : idx + 1}
+              </button>
+            )
+          })}
+        </div>
+      )}
       <div className="flow-player" role="group" aria-label="Воспроизведение потока">
         <button type="button" className="icon-button" title="Предыдущий шаг (←)" aria-label="Предыдущий шаг" disabled={!steps.length || step === 0} onClick={() => onMove(-1)}><Icon name="previous" /></button>
         <strong aria-live="polite">{step === null ? 'Все шаги' : `Шаг ${step + 1} / ${steps.length}`}</strong>
@@ -283,6 +300,8 @@ function Workspace({ bundle, initialView, projects, bridge, onProject }: Project
   const [right, setRight] = useState(false)
   const [step, setStep] = useState<number | null>(null)
   const [playing, setPlaying] = useState(false)
+  const [viewTrail, setViewTrail] = useState<string[]>([])
+  const [heatmap, setHeatmap] = useState(false)
   const [dockHeight, setDockHeight] = useState(0)
   const shell = useRef<HTMLDivElement>(null)
   const canvas = useRef<CanvasHandle>(null)
@@ -295,6 +314,7 @@ function Workspace({ bundle, initialView, projects, bridge, onProject }: Project
   const task = chronicle.tasks.find((item) => item.id === taskId)
   const touched = useMemo(() => task ? new Set(task.nodes) : null, [task])
   const steps = useMemo(() => stepsFor(view), [view])
+  const hasCommitActivity = useMemo(() => Object.values(chronicle.nodes).some((entry) => entry.commitCount > 0), [chronicle.nodes])
   const stepWord = russianCount(steps.length, ['шаг', 'шага', 'шагов'])
   const activeEdges = step === null ? undefined : steps[step]
   const chronicleOpen = right && tab === 'tasks'
@@ -443,11 +463,25 @@ function Workspace({ bundle, initialView, projects, bridge, onProject }: Project
     openRight()
   }, [openRight])
   const chooseView = useCallback((id: string) => {
-    if (views.some((item) => item.id === id)) changeView(id)
+    if (!views.some((item) => item.id === id)) return
+    setViewTrail([])
+    changeView(id)
   }, [changeView, views])
+  const drillToView = useCallback((targetId: string) => {
+    if (!views.some((item) => item.id === targetId)) return
+    setViewTrail((trail) => pushViewTrail(trail, viewId, targetId))
+    changeView(targetId)
+  }, [changeView, viewId, views])
+  const jumpBreadcrumb = useCallback((index: number) => {
+    const target = viewTrail[index]
+    if (!target || !views.some((item) => item.id === target)) return
+    setViewTrail(viewTrail.slice(0, index))
+    changeView(target)
+  }, [changeView, viewTrail, views])
   const focusNode = useCallback((id: string) => {
     const target = bestView(views, view, id)
     if (!target) return
+    setViewTrail([])
     changeView(target.id)
     setEdgeId(null)
     setNodeId(id)
@@ -459,6 +493,7 @@ function Workspace({ bundle, initialView, projects, bridge, onProject }: Project
   }, [])
 
   const receive = useCallback(({ viewId: requested, nodeId: target, taskId: taskTarget }: Navigation) => {
+    setViewTrail([])
     const requestedView = views.find((item) => item.id === requested)
     if (target) {
       const destination = bestView(views, requestedView ?? view, target)
@@ -510,6 +545,10 @@ function Workspace({ bundle, initialView, projects, bridge, onProject }: Project
   const allSteps = useCallback(() => {
     setStep(null)
     setPlaying(false)
+  }, [])
+  const goToStep = useCallback((index: number) => {
+    setPlaying(false)
+    setStep(index)
   }, [])
   function togglePlay() {
     if (playing) setPlaying(false)
@@ -611,6 +650,12 @@ function Workspace({ bundle, initialView, projects, bridge, onProject }: Project
             <Icon name="chronicle" /><span>Хроника</span>
             {chronicle.tasks.length > 0 && <span className="count">{chronicle.tasks.length}</span>}
           </button>
+          {hasCommitActivity && (
+            <button type="button" className="heat-toggle" aria-pressed={heatmap} title="Подсветка активности коммитов"
+              onClick={() => setHeatmap((value) => !value)}>
+              <Icon name="heat" /><span>Активность</span>
+            </button>
+          )}
           <span className="toolbar-divider" />
           <div className="zoom-controls" role="group" aria-label="Масштаб">
             <button type="button" className="icon-button" title="Уменьшить" aria-label="Уменьшить" onClick={() => canvas.current?.zoom(1 / 1.2)} disabled={!view}><Icon name="minus" /></button>
@@ -647,6 +692,22 @@ function Workspace({ bundle, initialView, projects, bridge, onProject }: Project
           </aside>
         </div>
         <main className="canvas-pane" data-flow={view?.kind === 'dynamic'} inert={drawerOpen}>
+          {view && viewTrail.length > 0 && (
+            <nav className="view-breadcrumbs" aria-label="Путь углубления">
+              {viewTrail.map((trailId, idx) => {
+                const trailView = views.find((item) => item.id === trailId)
+                const title = trailView?.title ?? trailId
+                return (
+                  <React.Fragment key={`${trailId}:${idx}`}>
+                    {idx > 0 && <span className="crumb-sep" aria-hidden="true">/</span>}
+                    <button type="button" className="crumb-link" title={title} onClick={() => jumpBreadcrumb(idx)}>{title}</button>
+                  </React.Fragment>
+                )
+              })}
+              <span className="crumb-sep" aria-hidden="true">/</span>
+              <span className="crumb-current" aria-current="page" title={view.title}>{view.title}</span>
+            </nav>
+          )}
           {task && (
             <div className="chronicle-banner" role="status">
               <span className="chronicle-banner-label">Хроника:</span>
@@ -658,15 +719,15 @@ function Workspace({ bundle, initialView, projects, bridge, onProject }: Project
             </div>
           )}
           {view ? <GraphCanvas ref={canvas} flowDock={flowDock} view={view} index={chronicle.nodes} selectedId={nodeId} selectedEdgeId={edgeId}
-            touchedIds={touched} activeEdges={activeEdges} onSelect={chooseNode} onSelectEdge={chooseEdge} onNavigate={chooseView} onZoom={onZoom}
+            touchedIds={touched} activeEdges={activeEdges} heatmap={heatmap} onSelect={chooseNode} onSelectEdge={chooseEdge} onNavigate={drillToView} onZoom={onZoom}
             onClearNode={clearSelection} />
             : <p className="canvas-empty">В проекте пока нет диаграмм.</p>}
           <CanvasLegend view={view} embedded={embedded} narrow={narrowViewport} dockHeight={dockHeight} />
-          {view?.kind === 'dynamic' && <FlowPlayer dockRef={flowDock} steps={steps} step={step} playing={playing} onMove={move} onPlay={togglePlay} onAll={allSteps} />}
+          {view?.kind === 'dynamic' && <FlowPlayer dockRef={flowDock} steps={steps} step={step} playing={playing} onMove={move} onStep={goToStep} onPlay={togglePlay} onAll={allSteps} />}
         </main>
         <div className="right-slot" ref={rightSlotRef} inert={!right}>
           <InspectorPanel chronicle={chronicle} node={node} edge={selectedEdge} task={task} titleForNode={titleForNode} tab={tab} onTab={setTab} onTask={chooseTask}
-            onClearTask={() => setTaskId(null)} onFocus={focusNode} onNavigate={chooseView} onAsk={ask} onClose={() => setRight(false)} />
+            onClearTask={() => setTaskId(null)} onFocus={focusNode} onNavigate={drillToView} onAsk={ask} onClose={() => setRight(false)} />
         </div>
       </div>
     </div>

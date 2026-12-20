@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { semanticRole as semanticRoleFromCanvas } from './GraphCanvas'
-import { collectEdgeLegend, collectNeighborhood, collectViewLegend, edgeMidpoint, isExternalNode, resolveNodeGlyph, semanticRole } from './semantics'
+import { collectEdgeLegend, collectNeighborhood, collectViewLegend, computeHeatLevel, edgeMidpoint, isExternalNode, pushViewTrail, resolveNodeGlyph, semanticRole } from './semantics'
 import type { AtlasDiagramEdge, AtlasDiagramNode } from './types'
 
 const node = (id: string, color: string, kind: string, technology?: string) => ({
@@ -195,5 +195,50 @@ describe('edgeMidpoint', () => {
 
   test('returns null for an empty path', () => {
     expect(edgeMidpoint([])).toBeNull()
+  })
+})
+
+describe('computeHeatLevel', () => {
+  test('returns zero for non-positive commit counts or max values', () => {
+    expect(computeHeatLevel(0, 10)).toBe(0)
+    expect(computeHeatLevel(-3, 10)).toBe(0)
+    expect(computeHeatLevel(5, 0)).toBe(0)
+    expect(computeHeatLevel(5, -1)).toBe(0)
+  })
+
+  test('maps ratios into the three heat buckets at exact boundaries', () => {
+    expect(computeHeatLevel(1, 3)).toBe(1)
+    expect(computeHeatLevel(0.33, 1)).toBe(1)
+    expect(computeHeatLevel(0.34, 1)).toBe(2)
+    expect(computeHeatLevel(1, 2)).toBe(2)
+    expect(computeHeatLevel(0.66, 1)).toBe(2)
+    expect(computeHeatLevel(0.67, 1)).toBe(3)
+    expect(computeHeatLevel(10, 10)).toBe(3)
+    expect(computeHeatLevel(20, 10)).toBe(3)
+  })
+})
+
+describe('pushViewTrail', () => {
+  test('appends the previous view when drilling into a new view', () => {
+    expect(pushViewTrail([], 'index', 'api')).toEqual(['index'])
+    expect(pushViewTrail(['index'], 'api', 'db')).toEqual(['index', 'api'])
+  })
+
+  test('truncates the trail when drilling back to an ancestor view', () => {
+    expect(pushViewTrail(['index', 'api', 'db'], 'db', 'api')).toEqual(['index'])
+    expect(pushViewTrail(['index', 'api'], 'api', 'index')).toEqual([])
+  })
+
+  test('dedupes a repeated source view id', () => {
+    expect(pushViewTrail(['index', 'api'], 'index', 'web')).toEqual(['api', 'index'])
+  })
+
+  test('returns a copy and does nothing for missing or identical source view', () => {
+    const trail = ['index']
+    const unchanged = pushViewTrail(trail, undefined, 'api')
+    expect(unchanged).toEqual(['index'])
+    expect(unchanged).not.toBe(trail)
+    expect(pushViewTrail(trail, 'index', 'index')).toEqual(['index'])
+    expect(pushViewTrail([], '', 'api')).toEqual([])
   })
 })

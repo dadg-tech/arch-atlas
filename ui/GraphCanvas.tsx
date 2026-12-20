@@ -1,7 +1,7 @@
 import React, { forwardRef, memo, useImperativeHandle, useLayoutEffect, useMemo, useRef } from 'react'
 import type { CSSProperties, PointerEvent, RefObject } from 'react'
-import { collectNeighborhood, edgeMidpoint, isExternalNode, resolveNodeGlyph, semanticRole } from './semantics'
-import type { NodeGlyphKind } from './semantics'
+import { collectNeighborhood, computeHeatLevel, edgeMidpoint, isExternalNode, resolveNodeGlyph, semanticRole } from './semantics'
+import type { HeatLevel, NodeGlyphKind } from './semantics'
 import type { AtlasDiagramEdge, AtlasDiagramNode, AtlasView, Bounds, ChronicleNode, Point } from './types'
 
 export { semanticRole } from './semantics'
@@ -126,8 +126,8 @@ function NodeGlyph({ kind }: { kind: NodeGlyphKind }) {
 
 type NodeAction = (id: string) => void
 
-function Node({ node, count, selected, touched, active, dimmed, muted, onSelect, onNavigate }: {
-  node: AtlasDiagramNode; count: number; selected: boolean; touched: boolean; active: boolean; dimmed: boolean; muted: boolean
+function Node({ node, count, heatLevel, selected, touched, active, dimmed, muted, onSelect, onNavigate }: {
+  node: AtlasDiagramNode; count: number; heatLevel: HeatLevel; selected: boolean; touched: boolean; active: boolean; dimmed: boolean; muted: boolean
   onSelect: NodeAction; onNavigate: NodeAction
 }) {
   const compound = node.children.length > 0
@@ -147,7 +147,7 @@ function Node({ node, count, selected, touched, active, dimmed, muted, onSelect,
   const headerHeight = Math.min(height, 52)
 
   return (
-    <g className={classes} style={{ '--tone': tone } as CSSProperties} data-level={compound ? Math.min(node.level, 3) : undefined}>
+    <g className={classes} style={{ '--tone': tone } as CSSProperties} data-level={compound ? Math.min(node.level, 3) : undefined} data-heat={heatLevel || undefined}>
       {compound && <rect className="group-frame" x={x} y={y} width={width} height={height} rx="14" />}
       {compound && <rect className="group-header-bg" x={x + 1} y={y + 1} width={Math.max(0, width - 2)} height={Math.max(0, headerHeight - 1)} rx="13" />}
       <rect
@@ -203,6 +203,7 @@ interface SceneProps {
   selectedEdgeId?: string | null
   touchedIds: ReadonlySet<string> | null
   activeEdges: AtlasDiagramEdge[] | undefined
+  heatmap?: boolean
   onSelect: NodeAction
   onNavigate: NodeAction
   onSelectEdge?: (id: string) => void
@@ -217,11 +218,17 @@ type SceneFocus =
 const ignoreEdgeSelect = () => {}
 
 const Scene = memo(function Scene({
-  view, index, selectedId, selectedEdgeId = null, touchedIds, activeEdges, onSelect, onNavigate, onSelectEdge = ignoreEdgeSelect,
+  view, index, selectedId, selectedEdgeId = null, touchedIds, activeEdges, heatmap = false, onSelect, onNavigate, onSelectEdge = ignoreEdgeSelect,
 }: SceneProps) {
   const { x, y, width, height } = view.bounds
   const groups = useMemo(() => view.nodes.filter((node) => node.children.length).sort((a, b) => a.level - b.level), [view])
   const leaves = useMemo(() => view.nodes.filter((node) => !node.children.length), [view])
+  const maxCommits = useMemo(() => {
+    if (!heatmap) return 0
+    let max = 0
+    for (const node of leaves) max = Math.max(max, index[node.id]?.commitCount ?? 0)
+    return max
+  }, [heatmap, leaves, index])
   const edgeColors = useMemo(() => [...new Set(view.edges.map((edge) => semanticRole(edge.color, edge.kind ?? '').color))], [view])
   const neighborhood = useMemo(() => collectNeighborhood(view, selectedId), [view, selectedId])
   const selectedEdge = useMemo(() => selectedEdgeId ? view.edges.find((edge) => edge.id === selectedEdgeId) ?? null : null, [view, selectedEdgeId])
@@ -258,7 +265,9 @@ const Scene = memo(function Scene({
       active = focus.nodes.has(node.id)
       muted = leaf && !active
     }
-    return <Node key={node.id} node={node} count={index[node.id]?.commitCount ?? 0} selected={selectedId === node.id}
+    const count = index[node.id]?.commitCount ?? 0
+    const heatLevel: HeatLevel = heatmap && leaf ? computeHeatLevel(count, maxCommits) : 0
+    return <Node key={node.id} node={node} count={count} heatLevel={heatLevel} selected={selectedId === node.id}
       touched={touched} active={active} dimmed={dimmed} muted={muted} onSelect={onSelect} onNavigate={onNavigate} />
   }
 

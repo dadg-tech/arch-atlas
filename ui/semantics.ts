@@ -132,3 +132,20 @@ export function edgeMidpoint(points: Point[]): Point | null {
   const [x2, y2] = points[middle]
   return [(x1 + x2) / 2, (y1 + y2) / 2]
 }
+
+export type HeatLevel = 0 | 1 | 2 | 3
+
+export function computeHeatLevel(commitCount: number, maxCommits: number): HeatLevel {
+  if (commitCount <= 0 || maxCommits <= 0) return 0
+  const ratio = commitCount / maxCommits
+  if (ratio >= 0.67) return 3
+  if (ratio >= 0.34) return 2
+  return 1
+}
+
+export function pushViewTrail(trail: readonly string[], fromViewId: string | undefined, toViewId: string): string[] {
+  if (!fromViewId || fromViewId === toViewId) return [...trail]
+  const existing = trail.indexOf(toViewId)
+  if (existing !== -1) return trail.slice(0, existing)
+  return [...trail.filter((id) => id !== fromViewId), fromViewId]
+}
