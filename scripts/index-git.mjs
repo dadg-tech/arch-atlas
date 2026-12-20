@@ -288,8 +288,10 @@ export const gitIndex: {
 if (import.meta.main) {
   const args = process.argv.slice(2)
   if (args.length === 1 && args[0] === '--all') {
-    for (const entry of readdirSync(projectsPath, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, 'en'))) {
-      if (entry.isDirectory() && await Bun.file(join(projectsPath, entry.name, 'atlas.json')).exists()) indexProject(entry.name)
+    if (existsSync(projectsPath)) {
+      for (const entry of readdirSync(projectsPath, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, 'en'))) {
+        if (entry.isDirectory() && await Bun.file(join(projectsPath, entry.name, 'atlas.json')).exists()) indexProject(entry.name)
+      }
     }
   } else if (args.length === 2 && args[0] === '--project' && identifier.test(args[1])) {
     indexProject(args[1])
