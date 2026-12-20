@@ -56,6 +56,7 @@ rm -rf ~/arch-atlas ~/.cache/arch-atlas ~/.local/bin/arch-atlas ~/.agents/skills
    - `atlas.json` — repo metadata (`slug`, `title`, `repoPath`, `defaultBranch`, optional `cbmProject`, `kbProject`).
    - `likec4.config.json` — `{ "name": "<slug>", "title": "...", "include": { "paths": ["../../shared"] } }`.
    - `model.c4`, `views-topology.c4`, `views-flows.c4` — C4 elements (reusing `shared/spec.c4`), static views (`index` as entry view), and `dynamic view` flows. Add `watched_paths` in node `metadata` to map Git commits/PRs to nodes.
+   - Keep the `index` view to **5–9 C4 Context/Container leaf nodes** and set `navigateTo` on overview nodes to drill into deeper views; the build warns when `index` exceeds 9 leaf nodes.
    - `chronicle/stories/*.md` *(optional)* — human task/PR stories explaining *why* decisions were made.
 2. Build and open:
 
@@ -82,6 +83,7 @@ If you are an AI coding agent asked to install or set up Arch Atlas for a user:
    ```
 3. **Onboard a repository `<slug>`**:
    - Create `~/arch-atlas/projects/<slug>/{atlas.json,likec4.config.json,model.c4,views-topology.c4,views-flows.c4}` and optional `chronicle/stories/*.md`.
+   - Keep the `index` view to **5–9 C4 Context/Container leaf nodes** and use `navigateTo` drilldowns from overview nodes to deeper views instead of placing the whole system on the entry map.
    - Populate `watched_paths` in node `metadata` so `scripts/index-git.mjs` maps commits/PRs and drift to each node automatically.
    - Run `arch-atlas validate && arch-atlas index <slug>` and confirm `http://127.0.0.1:5199/project/<slug>/view/index/` returns HTTP 200.
 4. **Explaining architecture**: use the installed `atlas-explainer` skill (`~/.agents/skills/atlas-explainer/SKILL.md`) — it is strictly read-only and verifies map claims against live `git` and code.

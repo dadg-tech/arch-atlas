@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { injectAssetsHtml, normalizeMetaList, normalizeView, sortViews } from './build-atlas.mjs'
+import { checkViewDensity, injectAssetsHtml, normalizeMetaList, normalizeView, sortViews } from './build-atlas.mjs'
 import { SERVER_NAME, safeAssetPath } from './serve.mjs'
 
 describe('normalizeMetaList', () => {
@@ -225,6 +225,39 @@ describe('sortViews', () => {
       { id: 'zh', kind: 'element', title: 'Жук' },
     ])
     expect(sorted.map((view) => view.id)).toEqual(['ar', 'yo', 'zh', 'ya'])
+  })
+})
+
+describe('checkViewDensity', () => {
+  const leaf = (id, extra = {}) => ({ id, children: [], ...extra })
+  const indexView = (nodes) => ({ id: 'index', nodes })
+
+  test('returns no warnings when index is within the limit or missing', () => {
+    expect(checkViewDensity([])).toEqual([])
+    expect(checkViewDensity([{ id: 'other', nodes: Array.from({ length: 12 }, (_, i) => leaf(`n${i}`)) }])).toEqual([])
+    expect(checkViewDensity([indexView(Array.from({ length: 9 }, (_, i) => leaf(`n${i}`)))])).toEqual([])
+  })
+
+  test('warns when index exceeds 9 leaf nodes and advises a 5–9 node overview with navigateTo drilldowns', () => {
+    const nodes = Array.from({ length: 10 }, (_, i) => leaf(`n${i}`, i === 0 ? { navigateTo: 'detail' } : {}))
+    const warnings = checkViewDensity([indexView(nodes)])
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain('10')
+    expect(warnings[0]).toContain('5–9')
+    expect(warnings[0]).toContain('navigateTo')
+  })
+
+  test('adds a second warning when index leaves have no navigateTo drilldowns', () => {
+    const warnings = checkViewDensity([indexView(Array.from({ length: 10 }, (_, i) => leaf(`n${i}`)))])
+    expect(warnings).toHaveLength(2)
+    expect(warnings[1]).toMatch(/no navigateTo/)
+  })
+
+  test('excludes compound nodes from the leaf count, recognizes compound navigateTo, and respects maxIndexLeaves', () => {
+    const compounds = Array.from({ length: 6 }, (_, i) => ({ id: `group${i}`, children: ['child'], ...(i === 0 ? { navigateTo: 'group_detail' } : {}) }))
+    const leaves = Array.from({ length: 9 }, (_, i) => leaf(`n${i}`))
+    expect(checkViewDensity([indexView([...compounds, ...leaves])])).toEqual([])
+    expect(checkViewDensity([indexView([...compounds, ...leaves])], { maxIndexLeaves: 8 })).toHaveLength(1)
   })
 })
 

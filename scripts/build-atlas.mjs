@@ -77,6 +77,24 @@ function compareTitles(a, b) {
   return String(a.id || '').localeCompare(String(b.id || ''), 'en')
 }
 
+export function checkViewDensity(views, options = {}) {
+  const { maxIndexLeaves = 9 } = options
+  const list = Array.isArray(views) ? views : []
+  const index = list.find((view) => view?.id === 'index')
+  if (!index) return []
+  const nodes = Array.isArray(index.nodes) ? index.nodes : []
+  const leaves = nodes.filter((node) => !(node?.children?.length))
+  if (leaves.length <= maxIndexLeaves) return []
+
+  const warnings = [
+    `index view has ${leaves.length} leaf nodes (recommended 5–9); keep index as a C4 Context/Container overview and move details behind navigateTo drilldowns`,
+  ]
+  if (!nodes.some((node) => Boolean(node?.navigateTo))) {
+    warnings.push('index view has no navigateTo drilldowns; link overview nodes to detailed views with navigateTo')
+  }
+  return warnings
+}
+
 export function sortViews(views) {
   const rank = (view) => (view.id === 'index' ? 0 : view.kind === 'dynamic' ? 2 : 1)
   return [...views].sort((a, b) => rank(a) - rank(b) || compareTitles(a, b))
@@ -192,6 +210,9 @@ export async function buildProjectData(root, slug, generatedAt = new Date().toIS
   if (!slugPattern.test(slug)) throw new Error(`invalid project slug: ${slug}`)
   const rawViews = await loadRawViews(root, slug)
   const views = sortViews(rawViews.map(normalizeView))
+  for (const warning of checkViewDensity(views)) {
+    console.warn(`[data] warning: ${slug}: ${warning}`)
+  }
 
   const projectDir = join(root, 'projects', slug)
   const indexFile = join(projectDir, 'chronicle', 'git-index.json')

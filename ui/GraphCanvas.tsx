@@ -1,20 +1,14 @@
 import React, { forwardRef, memo, useImperativeHandle, useLayoutEffect, useMemo, useRef } from 'react'
 import type { CSSProperties, PointerEvent, RefObject } from 'react'
+import { semanticRole } from './semantics'
 import type { AtlasDiagramEdge, AtlasDiagramNode, AtlasView, Bounds, ChronicleNode, Point } from './types'
+
+export { semanticRole } from './semantics'
 
 const MIN_SCALE = 0.2
 const MAX_SCALE = 2.5
 const clampScale = (scale: number) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale))
 const ACTIVE = '#2dd4bf'
-
-const palette = {
-  sky: '#38bdf8',
-  emerald: '#34d399',
-  violet: '#a78bfa',
-  amber: '#fbbf24',
-  rose: '#fb7185',
-  slate: '#94a3b8',
-}
 
 export function splinePath(points: Point[]): string {
   if (!points.length) return ''
@@ -27,18 +21,6 @@ export function splinePath(points: Point[]): string {
     path += ' C ' + points.slice(index, index + 3).map(coordinate).join(' ')
   }
   return path
-}
-
-function semanticColor(color: string, kind = '', tech = ''): string {
-  const type = kind.toLowerCase()
-  const name = color.toLowerCase()
-  if (/security|gotcha/.test(type) || /rose|red|#dc2626/.test(name)) return palette.rose
-  if (/sqlite|storage|database|store|\bdata\b/.test(type + ' ' + tech.toLowerCase()) || /amber|orange|yellow|#d97706/.test(name)) return palette.amber
-  if (/worker|outbox/.test(type) || /violet|purple|#7c3aed|#9333ea/.test(name)) return palette.violet
-  if (/actor|external|person/.test(type) || /slate|gray|muted|#64748b/.test(name)) return palette.slate
-  if (/web|client|frontend/.test(type) || /emerald|green|teal|web-sky|#059669/.test(name)) return palette.emerald
-  if (/^#[0-9a-f]{6}$/i.test(color) && !/^#(?:2563eb|0284c7)$/i.test(color)) return color
-  return palette.sky
 }
 
 function Arrow({ id, color }: { id: string; color: string }) {
@@ -79,10 +61,11 @@ function Node({ node, count, selected, touched, active, dimmed, onSelect, onNavi
   onSelect: NodeAction; onNavigate: NodeAction
 }) {
   const compound = node.children.length > 0
-  const tone = semanticColor(node.color, node.kind, node.technology ?? '')
+  const tone = semanticRole(node.color, node.kind, node.technology ?? '').color
   const drill = node.navigateTo
   const classes = [
     compound ? 'graph-node graph-group' : 'graph-node graph-card',
+    drill && 'is-drillable',
     selected && 'is-selected',
     touched && 'is-touched',
     active && 'is-active',
@@ -112,16 +95,28 @@ function Node({ node, count, selected, touched, active, dimmed, onSelect, onNavi
           <div className="node-heading">
             <span className="node-dot" />
             <span className="node-title">{node.title}</span>
-            {!!count && <span className="node-count" aria-label={`Коммиты: ${count}`}>{count}</span>}
+            {!!count && (
+              <span className="node-count" title={`Коммитов в git-хронике: ${count}`} aria-label={`Коммитов в git-хронике: ${count}`}
+                onClick={() => onSelect(node.id)} onDoubleClick={drill ? () => onNavigate(drill) : undefined}>
+                <svg className="commit-glyph" width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><circle cx="6" cy="6" r="2.1" /><path d="M1 6h2.9M8.1 6H11" /></svg>
+                {count}
+              </span>
+            )}
             {drill && (
-              <button className="node-drill" type="button" aria-label={`Открыть детальный вид: ${node.title}`} title="Открыть детальный вид" onClick={() => onNavigate(drill)}>
+              <button className="node-drill" type="button" aria-label={`Открыть детальный вид: ${node.title}`} title="Открыть детальный вид (или двойной клик)" onClick={() => onNavigate(drill)}>
                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 12 12 4M5 4h7v7" /></svg>
               </button>
             )}
           </div>
           {!compound && node.technology && <span className="node-tech">{node.technology}</span>}
           {!compound && node.description && height >= (node.technology ? 104 : 80) && <span className="node-description">{node.description}</span>}
-          {!compound && node.tags.length > 0 && <div className="node-tags" aria-label={node.tags.join(', ')}>{node.tags.slice(0, 4).map((tag) => <i key={tag} />)}</div>}
+          {!compound && node.tags.length > 0 && (
+            <div className="node-tags" title={node.tags.join(', ')} aria-label={node.tags.join(', ')}
+              onClick={() => onSelect(node.id)} onDoubleClick={drill ? () => onNavigate(drill) : undefined}>
+              {node.tags.slice(0, 3).map((tag) => <span className="node-tag" key={tag}>#{tag}</span>)}
+              {node.tags.length > 3 && <span className="node-tag node-tag-more">+{node.tags.length - 3}</span>}
+            </div>
+          )}
         </div>
       </foreignObject>
     </g>
@@ -142,7 +137,7 @@ const Scene = memo(function Scene({ view, index, selectedId, touchedIds, activeE
   const { x, y, width, height } = view.bounds
   const groups = useMemo(() => view.nodes.filter((node) => node.children.length).sort((a, b) => a.level - b.level), [view])
   const leaves = useMemo(() => view.nodes.filter((node) => !node.children.length), [view])
-  const edgeColors = useMemo(() => [...new Set(view.edges.map((edge) => semanticColor(edge.color, edge.kind)))], [view])
+  const edgeColors = useMemo(() => [...new Set(view.edges.map((edge) => semanticRole(edge.color, edge.kind ?? '').color))], [view])
   const flowNodes = activeEdges && new Set(activeEdges.flatMap((edge) => [edge.source, edge.target]))
   const flowEdges = activeEdges && new Set(activeEdges.map((edge) => edge.id))
 
@@ -163,7 +158,7 @@ const Scene = memo(function Scene({ view, index, selectedId, touchedIds, activeE
       {groups.map(nodeCard)}
       {view.edges.map((edge) => {
         const active = flowEdges?.has(edge.id) ?? false
-        const color = semanticColor(edge.color, edge.kind)
+        const color = semanticRole(edge.color, edge.kind ?? '').color
         return <Edge key={edge.id} edge={edge} color={active ? ACTIVE : color}
           marker={active ? 'flow-arrow' : `edge-arrow-${edgeColors.indexOf(color)}`}
           active={active} dimmed={!!flowEdges && !active} />

@@ -61,6 +61,7 @@ interface InspectorProps {
   onFocus: (id: string) => void
   onNavigate: (id: string) => void
   onAsk: (question: string) => Promise<{ text: string; success: boolean }>
+  onClose?: () => void
 }
 
 function TaskDetails({ task, titleForNode, onClearTask, onFocus }: Pick<InspectorProps, 'titleForNode' | 'onClearTask' | 'onFocus'> & { task: AtlasTask }) {
@@ -133,7 +134,7 @@ function NodeDetails({ node, chronicle, onTask, onNavigate }: Pick<InspectorProp
   )
 }
 
-export function InspectorPanel({ chronicle, node, task, titleForNode, tab, onTab, onTask, onClearTask, onFocus, onNavigate, onAsk }: InspectorProps) {
+export function InspectorPanel({ chronicle, node, task, titleForNode, tab, onTab, onTask, onClearTask, onFocus, onNavigate, onAsk, onClose }: InspectorProps) {
   const [search, setSearch] = useState('')
   const [storiesOnly, setStoriesOnly] = useState(false)
   const [question, setQuestion] = useState('')
@@ -174,9 +175,13 @@ export function InspectorPanel({ chronicle, node, task, titleForNode, tab, onTab
   return (
     <aside className="inspector" id="atlas-inspector" aria-label="Инспектор">
       <div className="inspector-top">
+        <div className="rail-head">
+          <span>Инспектор</span>
+          {onClose && <button type="button" className="rail-close" aria-label="Закрыть инспектор" title="Закрыть" onClick={onClose}>×</button>}
+        </div>
         <div className="segmented" role="group" aria-label="Вкладки инспектора">
-          <button type="button" aria-pressed={tab === 'tasks'} onClick={() => onTab('tasks')}>Задачи и PR <span className="count">{chronicle.tasks.length}</span></button>
           <button type="button" aria-pressed={tab === 'node'} onClick={() => onTab('node')}>Узел</button>
+          <button type="button" aria-pressed={tab === 'tasks'} onClick={() => onTab('tasks')}>Хроника <span className="count">{chronicle.tasks.length}</span></button>
         </div>
         {tab === 'tasks' && (
           <div className="task-filters">

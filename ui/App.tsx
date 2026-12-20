@@ -8,6 +8,7 @@ import { GraphCanvas } from './GraphCanvas'
 import type { CanvasHandle } from './GraphCanvas'
 import { InlineNotes, InspectorPanel } from './InspectorPanel'
 import type { InspectorTab } from './InspectorPanel'
+import { collectViewLegend } from './semantics'
 import type { AtlasDiagramEdge, AtlasDiagramNode, AtlasProjectBundle, AtlasProjects, AtlasView, ProjectSummary } from './types'
 
 function readRoute(): { slug?: string; viewId?: string } {
@@ -167,10 +168,11 @@ function bestView(views: AtlasView[], current: AtlasView | undefined, nodeId: st
     views.find((view) => view.kind === 'element' && contains(view, nodeId)) ?? views.find((view) => contains(view, nodeId))
 }
 
-function Icon({ name }: { name: 'leftRail' | 'rightRail' | 'select' | 'topology' | 'flow' | 'fit' | 'minus' | 'plus' | 'previous' | 'next' | 'play' | 'pause' }) {
+function Icon({ name }: { name: 'leftRail' | 'rightRail' | 'chronicle' | 'select' | 'topology' | 'flow' | 'fit' | 'minus' | 'plus' | 'previous' | 'next' | 'play' | 'pause' }) {
   const paths = {
     leftRail: 'M2.5 3h11v10h-11zM6 3v10',
     rightRail: 'M2.5 3h11v10h-11zM10 3v10',
+    chronicle: 'M8 2.5a5.5 5.5 0 1 1-5.2 3.7M2.5 2.5v3.2h3.2M8 5v3l2 1.1',
     select: 'm4.5 6.5 3.5 3.5 3.5-3.5',
     topology: 'M2 2.5h4v4H2zM10 9.5h4v4h-4zM6 4.5h6v5',
     flow: 'M2.5 8h11m-4-4 4 4-4 4',
@@ -225,17 +227,49 @@ function FlowPlayer({ steps, step, playing, onMove, onPlay, onAll, dockRef }: {
   )
 }
 
+function CanvasLegend({ view, embedded, narrow, dockHeight }: { view: AtlasView | undefined; embedded: boolean; narrow: boolean; dockHeight: number }) {
+  const roles = useMemo(() => collectViewLegend(view), [view])
+  const drillable = useMemo(() => view?.nodes.some((node) => Boolean(node.navigateTo)) ?? false, [view])
+  const [open, setOpen] = useState(() => !embedded && !narrow)
+  useEffect(() => {
+    if (embedded || narrow) setOpen(false)
+  }, [embedded, narrow])
+  if (!roles.length) return null
+  const bottom = view?.kind === 'dynamic' && dockHeight ? 14 + dockHeight + 10 : undefined
+  return (
+    <aside className={'canvas-legend' + (open ? ' is-open' : '')} aria-label="Легенда и подсказки" style={bottom ? { bottom } : undefined}>
+      <button type="button" className="legend-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+        <span className="legend-swatches" aria-hidden="true">{roles.slice(0, 3).map((role) => <i key={`${role.key}:${role.color}`} style={{ background: role.color }} />)}</span>
+        <span>Легенда</span>
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d={open ? 'm4.5 9.5 3.5-3.5 3.5 3.5' : 'm4.5 6.5 3.5 3.5 3.5-3.5'} /></svg>
+      </button>
+      {open && (
+        <div className="legend-body">
+          <ul className="legend-roles">
+            {roles.map((role) => <li key={`${role.key}:${role.color}`}><i style={{ background: role.color }} aria-hidden="true" />{role.label}</li>)}
+          </ul>
+          <p className="legend-hint">Клик — детали узла{drillable && <> · ↗ или двойной клик — углубиться</>}</p>
+        </div>
+      )}
+    </aside>
+  )
+}
+
 function Workspace({ bundle, initialView, projects, bridge, onProject }: ProjectProps & { bundle: AtlasProjectBundle }) {
   const { project, views, chronicle } = bundle
+  const embedded = window.parent !== window
+  const [narrowViewport, setNarrowViewport] = useState(() => window.matchMedia('(max-width: 760px)').matches)
+  const drawerMode = embedded || narrowViewport
   const [viewId, setViewId] = useState(() => defaultView(views, initialView)?.id)
   const [nodeId, setNodeId] = useState<string | null>(null)
   const [taskId, setTaskId] = useState<string | null>(null)
   const [focus, setFocus] = useState<string | null>(null)
-  const [tab, setTab] = useState<InspectorTab>('tasks')
-  const [left, setLeft] = useState(() => window.innerWidth >= 900)
-  const [right, setRight] = useState(() => window.innerWidth >= 720)
+  const [tab, setTab] = useState<InspectorTab>('node')
+  const [left, setLeft] = useState(() => !embedded && window.innerWidth >= 960)
+  const [right, setRight] = useState(false)
   const [step, setStep] = useState<number | null>(null)
   const [playing, setPlaying] = useState(false)
+  const [dockHeight, setDockHeight] = useState(0)
   const shell = useRef<HTMLDivElement>(null)
   const canvas = useRef<CanvasHandle>(null)
   const flowDock = useRef<HTMLDivElement>(null)
@@ -248,6 +282,100 @@ function Workspace({ bundle, initialView, projects, bridge, onProject }: Project
   const steps = useMemo(() => stepsFor(view), [view])
   const stepWord = russianCount(steps.length, ['шаг', 'шага', 'шагов'])
   const activeEdges = step === null ? undefined : steps[step]
+  const chronicleOpen = right && tab === 'tasks'
+  const drawerOpen = drawerMode && (left || right)
+  const prevDrawerMode = useRef(drawerMode)
+  const prevDrawerOpen = useRef(false)
+  const lastFocusRef = useRef<HTMLElement | null>(null)
+  const leftSlotRef = useRef<HTMLDivElement>(null)
+  const rightSlotRef = useRef<HTMLDivElement>(null)
+  const drillTimer = useRef<number | null>(null)
+
+  const cancelPendingDrillOpen = useCallback(() => {
+    if (drillTimer.current !== null) {
+      window.clearTimeout(drillTimer.current)
+      drillTimer.current = null
+    }
+  }, [])
+
+  useEffect(() => cancelPendingDrillOpen, [cancelPendingDrillOpen])
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 760px)')
+    const update = () => setNarrowViewport(query.matches)
+    update()
+    query.addEventListener('change', update)
+    return () => query.removeEventListener('change', update)
+  }, [])
+  useEffect(() => {
+    if (prevDrawerMode.current === drawerMode) return
+    prevDrawerMode.current = drawerMode
+    if (!drawerMode) return
+    cancelPendingDrillOpen()
+    setLeft(false)
+    setRight(false)
+  }, [cancelPendingDrillOpen, drawerMode])
+  useEffect(() => {
+    const wasOpen = prevDrawerOpen.current
+    prevDrawerOpen.current = drawerOpen
+    if (drawerOpen) {
+      if (!wasOpen && document.activeElement instanceof HTMLElement) {
+        lastFocusRef.current = document.activeElement
+      }
+      const container = right ? rightSlotRef.current : left ? leftSlotRef.current : null
+      const target = container?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled), [tabindex="-1"]')
+      if (target && (!container?.contains(document.activeElement))) {
+        target.focus({ preventScroll: true })
+      }
+    } else if (wasOpen) {
+      const previous = lastFocusRef.current
+      lastFocusRef.current = null
+      if (previous?.isConnected) previous.focus({ preventScroll: true })
+    }
+  }, [drawerOpen, left, right])
+  useEffect(() => {
+    if (view?.kind !== 'dynamic') {
+      setDockHeight(0)
+      return
+    }
+    const element = flowDock.current
+    if (!element) return
+    const update = () => setDockHeight(Math.ceil(element.getBoundingClientRect().height))
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [view?.kind, view?.id])
+
+  const closeDrawers = useCallback(() => {
+    cancelPendingDrillOpen()
+    setLeft(false)
+    setRight(false)
+  }, [cancelPendingDrillOpen])
+  const openRight = useCallback(() => {
+    cancelPendingDrillOpen()
+    setRight(true)
+    if (drawerMode) setLeft(false)
+  }, [cancelPendingDrillOpen, drawerMode])
+  const toggleLeft = useCallback(() => {
+    cancelPendingDrillOpen()
+    const next = !left
+    setLeft(next)
+    if (next && drawerMode) setRight(false)
+  }, [cancelPendingDrillOpen, left, drawerMode])
+  const toggleRight = useCallback(() => {
+    cancelPendingDrillOpen()
+    const next = !right
+    setRight(next)
+    if (next && drawerMode) setLeft(false)
+  }, [cancelPendingDrillOpen, right, drawerMode])
+  const toggleChronicle = useCallback(() => {
+    if (right && tab === 'tasks') {
+      setRight(false)
+      return
+    }
+    setTab('tasks')
+    openRight()
+  }, [openRight, right, tab])
 
   const diagramTitles = useMemo(() => {
     const titles = new Map<string, string>()
@@ -257,25 +385,36 @@ function Workspace({ bundle, initialView, projects, bridge, onProject }: Project
   const titleForNode = useCallback((id: string) => chronicle.nodes[id]?.title ?? diagramTitles.get(id) ?? id, [chronicle.nodes, diagramTitles])
 
   const changeView = useCallback((id: string) => {
+    cancelPendingDrillOpen()
     setPlaying(false)
     if (id === viewId) return
     setStep(null)
     setViewId(id)
     setNodeId((selected) => selected && contains(views.find((item) => item.id === id), selected) ? selected : null)
-  }, [viewId, views])
-  const chooseNode = useCallback((id: string) => {
+  }, [cancelPendingDrillOpen, viewId, views])
+  const chooseNode = useCallback((id: string, immediate = false) => {
     setPlaying(false)
     setNodeId(id)
     setTab('node')
-    setRight(true)
-  }, [])
+    cancelPendingDrillOpen()
+    const targetNode = view?.nodes.find((item) => item.id === id)
+    // In drawer mode, defer opening the backdrop on drillable nodes so double-click can reach the SVG target.
+    if (drawerMode && !immediate && targetNode?.navigateTo) {
+      drillTimer.current = window.setTimeout(() => {
+        drillTimer.current = null
+        openRight()
+      }, 220)
+      return
+    }
+    openRight()
+  }, [cancelPendingDrillOpen, drawerMode, openRight, view])
   const clearNode = useCallback(() => setNodeId(null), [])
   const chooseTask = useCallback((id: string) => {
     setPlaying(false)
     setTaskId(id)
     setTab('tasks')
-    setRight(true)
-  }, [])
+    openRight()
+  }, [openRight])
   const chooseView = useCallback((id: string) => {
     if (views.some((item) => item.id === id)) changeView(id)
   }, [changeView, views])
@@ -297,7 +436,7 @@ function Workspace({ bundle, initialView, projects, bridge, onProject }: Project
       const destination = bestView(views, requestedView ?? view, target)
       if (destination) {
         changeView(destination.id)
-        chooseNode(target)
+        chooseNode(target, true)
         setFocus(target)
       } else if (requestedView) changeView(requestedView.id)
     } else if (requestedView) changeView(requestedView.id)
@@ -363,15 +502,21 @@ function Workspace({ bundle, initialView, projects, bridge, onProject }: Project
 
   useEffect(() => {
     const keyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
-        (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]'))) return
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
       const key = event.key.toLowerCase()
+      if (key === 'escape' && drawerMode && (left || right)) {
+        event.preventDefault()
+        shell.current?.classList.add('keyboard-action')
+        closeDrawers()
+        return
+      }
+      if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]')) return
       if (!['0', 'f', '[', ']', 'escape'].includes(key) && !(steps.length && ['arrowleft', 'arrowright'].includes(key))) return
       event.preventDefault()
       shell.current?.classList.add('keyboard-action')
       if (key === '0' || key === 'f') canvas.current?.fit()
-      else if (key === '[') setLeft((open) => !open)
-      else if (key === ']') setRight((open) => !open)
+      else if (key === '[') toggleLeft()
+      else if (key === ']') toggleRight()
       else if (key === 'arrowleft' || key === 'arrowright') move(key === 'arrowleft' ? -1 : 1)
       else if (step !== null || playing) allSteps()
       else {
@@ -381,7 +526,7 @@ function Workspace({ bundle, initialView, projects, bridge, onProject }: Project
     }
     window.addEventListener('keydown', keyDown)
     return () => window.removeEventListener('keydown', keyDown)
-  }, [allSteps, clearNode, move, playing, step, steps.length])
+  }, [allSteps, clearNode, closeDrawers, drawerMode, left, move, playing, right, step, steps.length, toggleLeft, toggleRight])
 
   async function ask(question: string) {
     const context = [node?.metadata, ...(task?.nodes ?? []).map((id) => chronicle.nodes[id])].filter(Boolean)
@@ -406,7 +551,6 @@ function Workspace({ bundle, initialView, projects, bridge, onProject }: Project
     if (bridge.post({ protocol: ATLAS_PROTOCOL, type: 'atlas:ask', payload: built.payload })) {
       return { text: 'Вопрос отправлен в T3 Code.', success: true }
     }
-    const embedded = window.parent !== window
     try {
       await navigator.clipboard.writeText(clipboardPrompt(built.payload))
       return { text: embedded ? 'Связь с T3 Code не подтверждена. Вопрос и контекст скопированы.' : 'Вопрос и контекст скопированы.', success: true }
@@ -416,13 +560,13 @@ function Workspace({ bundle, initialView, projects, bridge, onProject }: Project
   }
 
   return (
-    <div className="atlas" ref={shell} data-left={left} data-right={right} onPointerDownCapture={(event) => {
+    <div className="atlas" ref={shell} data-left={left} data-right={right} data-embedded={embedded} data-drawer={drawerMode} onPointerDownCapture={(event) => {
       shell.current?.classList.remove('keyboard-action')
       if (!(event.target as Element).closest('[data-flow-play]')) setPlaying(false)
     }}>
       <header className="toolbar">
         <button type="button" className="icon-button rail-toggle" aria-label="Панель видов" aria-expanded={left} aria-controls="atlas-navigation"
-          title="Панель видов ([)" onClick={() => setLeft(!left)}><Icon name="leftRail" /></button>
+          title="Панель видов ([)" onClick={toggleLeft}><Icon name="leftRail" /></button>
         {projects.length > 1 ? <label className="project-select">
           <select aria-label="Проект" value={project.slug} onChange={(event) => onProject(event.target.value)}>
             {projects.map((entry) => <option key={entry.slug} value={entry.slug}>{entry.title}</option>)}
@@ -434,6 +578,12 @@ function Workspace({ bundle, initialView, projects, bridge, onProject }: Project
           {view && <span className={'view-kind' + (view.kind === 'dynamic' ? ' is-flow' : '')}>{view.kind === 'dynamic' ? `Поток · ${steps.length} ${stepWord}` : 'Топология'}</span>}
         </div>
         <div className="toolbar-controls">
+          <button type="button" className="chronicle-toggle" aria-pressed={chronicleOpen} data-has-task={taskId !== null} title="Хроника проекта"
+            onClick={toggleChronicle}>
+            <Icon name="chronicle" /><span>Хроника</span>
+            {chronicle.tasks.length > 0 && <span className="count">{chronicle.tasks.length}</span>}
+          </button>
+          <span className="toolbar-divider" />
           <div className="zoom-controls" role="group" aria-label="Масштаб">
             <button type="button" className="icon-button" title="Уменьшить" aria-label="Уменьшить" onClick={() => canvas.current?.zoom(1 / 1.2)} disabled={!view}><Icon name="minus" /></button>
             <output ref={zoomText} className="zoom-value" aria-label="Текущий масштаб">{zoom.current}%</output>
@@ -442,12 +592,17 @@ function Workspace({ bundle, initialView, projects, bridge, onProject }: Project
           <button type="button" className="fit-button" title="По размеру (0 или F)" aria-label="По размеру" onClick={() => canvas.current?.fit(true)} disabled={!view}><Icon name="fit" /><span>По размеру</span></button>
           <span className="toolbar-divider" />
           <button type="button" className="icon-button rail-toggle" aria-label="Инспектор" aria-expanded={right} aria-controls="atlas-inspector"
-            title="Инспектор (])" onClick={() => setRight(!right)}><Icon name="rightRail" /></button>
+            title="Инспектор (])" onClick={toggleRight}><Icon name="rightRail" /></button>
         </div>
       </header>
       <div className="workspace">
-        <div className="left-slot" inert={!left}>
-          <aside className="navigation" id="atlas-navigation">
+        {drawerOpen && <div className="drawer-backdrop" aria-hidden="true" onClick={closeDrawers} />}
+        <div className="left-slot" ref={leftSlotRef} inert={!left}>
+          <aside className="navigation" id="atlas-navigation" tabIndex={-1}>
+            <div className="rail-head">
+              <span>Виды</span>
+              <button type="button" className="rail-close" aria-label="Закрыть панель видов" title="Закрыть" onClick={() => setLeft(false)}>×</button>
+            </div>
             <nav aria-label="Виды проекта">
               {(['element', 'dynamic'] as const).map((kind) => {
                 const group = views.filter((item) => item.kind === kind)
@@ -463,15 +618,26 @@ function Workspace({ bundle, initialView, projects, bridge, onProject }: Project
             <DriftStatus drift={chronicle.drift} defaultBranch={project.defaultBranch} />
           </aside>
         </div>
-        <main className="canvas-pane">
+        <main className="canvas-pane" data-flow={view?.kind === 'dynamic'} inert={drawerOpen}>
+          {task && (
+            <div className="chronicle-banner" role="status">
+              <span className="chronicle-banner-label">Хроника:</span>
+              {task.pr && <span className="pr-badge">PR #{task.pr}</span>}
+              <span className="chronicle-banner-title" title={task.title}>{task.title}</span>
+              <span className="chronicle-banner-count">{task.nodes.length} {russianCount(task.nodes.length, ['узел', 'узла', 'узлов'])}</span>
+              <button type="button" className="banner-action" onClick={() => { setTab('tasks'); openRight() }}>Детали</button>
+              <button type="button" className="banner-close" aria-label="Сбросить подсветку" title="Сбросить подсветку" onClick={() => setTaskId(null)}>×</button>
+            </div>
+          )}
           {view ? <GraphCanvas ref={canvas} flowDock={flowDock} view={view} index={chronicle.nodes} selectedId={nodeId} touchedIds={touched}
             activeEdges={activeEdges} onSelect={chooseNode} onNavigate={chooseView} onZoom={onZoom} onClearNode={clearNode} />
             : <p className="canvas-empty">В проекте пока нет диаграмм.</p>}
+          <CanvasLegend view={view} embedded={embedded} narrow={narrowViewport} dockHeight={dockHeight} />
           {view?.kind === 'dynamic' && <FlowPlayer dockRef={flowDock} steps={steps} step={step} playing={playing} onMove={move} onPlay={togglePlay} onAll={allSteps} />}
         </main>
-        <div className="right-slot" inert={!right}>
+        <div className="right-slot" ref={rightSlotRef} inert={!right}>
           <InspectorPanel chronicle={chronicle} node={node} task={task} titleForNode={titleForNode} tab={tab} onTab={setTab} onTask={chooseTask}
-            onClearTask={() => setTaskId(null)} onFocus={focusNode} onNavigate={chooseView} onAsk={ask} />
+            onClearTask={() => setTaskId(null)} onFocus={focusNode} onNavigate={chooseView} onAsk={ask} onClose={() => setRight(false)} />
         </div>
       </div>
     </div>
