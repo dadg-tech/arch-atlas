@@ -96,3 +96,14 @@ If you are an AI coding agent asked to install or set up Arch Atlas for a user:
 ## License
 
 [MIT](./LICENSE)
+
+## Preview path rule migration
+
+Run `bun scripts/index-git.mjs --preview-paths <slug>` to compare tracked files at HEAD.
+The preview lists changed assignments, uncovered paths, overlaps and directory suggestions.
+It writes no index. A legacy rule like `src` matches a directory prefix.
+Use `src/` for that meaning under v1.
+
+Set `"pathRules": "v1"` in atlas.json after reviewing the preview.
+Without this field the index keeps legacy matching.
+The index coverage summary counts unique files in indexed commits, which can include removed paths.

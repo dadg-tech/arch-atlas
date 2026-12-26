@@ -93,3 +93,31 @@ describe('git indexing', () => {
     })
   })
 })
+
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { previewPaths, pathCoverage } from './index-git.mjs'
+import { matchGlob, validateRule } from './path-v1.mjs'
+
+test('Atlas respects the path rule snapshot and preserves legacy behavior', () => {
+  const cases = JSON.parse(readFileSync(new URL('./path-v1.json', import.meta.url)))
+  const code = readFileSync(new URL('./path-v1.mjs', import.meta.url))
+  expect(createHash('sha256').update(code).digest('hex')).toBe(cases.sha256)
+  for (const c of cases.cases) {
+    expect(matchesPath(c.pattern, c.file)).toBe(c.legacy.atlas)
+    expect(validateRule(c.pattern) ?? matchGlob(c.file, c.pattern)).toBe(c.v1)
+  }
+})
+
+test('preview explains directory migration, uncovered files and overlaps without changing the model', () => {
+  const nodes = [{id:'api',watchedPaths:['src']},{id:'shared',watchedPaths:['src/**']}]
+  const preview = previewPaths(nodes,['src/a.ts','docs/a.md','src/a.ts'])
+  expect(preview.before.overlaps).toEqual([{file:'src/a.ts',nodes:['api','shared']}])
+  expect(preview.after.uncovered).toEqual(['docs/a.md'])
+  expect(preview.changes[0].suggestions[0].useDirectory).toBe('src/')
+  expect(nodes[0].watchedPaths).toEqual(['src'])
+  const commits = [{sha:'1234567',date:'2026-12-01',subject:'test',files:['src/a.ts']}]
+  expect(makeIndex({}, {}, nodes, commits, []).commits[0].nodes).toEqual(['api','shared'])
+  expect(makeIndex({pathRules:'v1'}, {}, nodes, commits, []).commits[0].nodes).toEqual(['shared'])
+  expect(() => pathCoverage(nodes, [], 'v2')).toThrow('unsupported_version')
+})
