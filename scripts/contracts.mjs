@@ -22,7 +22,7 @@ if (import.meta.main) {
   const json=file=>JSON.parse(readFileSync(file,'utf8'))
   const model=process.argv[4] && !process.argv[4].startsWith('--') ? json(process.argv[4]) : {}
   console.log(JSON.stringify(input && !input.startsWith('--') ? impact(json(input),rows,
-    {...options,slug:model.slug,nodes:Object.keys(model.nodes??{})}) : consumers(rows,null,options),null,2))
+    {...options,results:model.results,slug:model.slug,nodes:Object.keys(model.nodes??{})}) : consumers(rows,null,options),null,2))
 }
 
 export function impact(report,rows,options={}) {
@@ -33,9 +33,22 @@ export function impact(report,rows,options={}) {
       const query=new URLSearchParams({node,rule:change.rule,version:change.after})
       const href=node && options.slug ? '/project/'+encodeURIComponent(options.slug)+'/?'+query : null
       return {service:row.service,owner:row.owner,source:row.source,kind:row.kind,kb_ref:row.kb_ref,
-        node,href,adr:row.adr,verification:'unknown'}
+        node,href,adr:row.adr,verification:verification(change,row,options.results??[])}
     })
     return {change,links}
   })
   return {status:'compared',items}
+}
+
+export function verification(change,row,results) {
+  if(!row.version || !row.environment || !change.after || !change.api || !row.service) return 'unknown'
+  const records=results.filter(r=>r?.api===change.api && r.service===row.service && r.environment===row.environment &&
+    r.providerVersion===change.after && r.consumerVersion===row.version)
+  if(records.length!==1) return 'unknown'
+  const [record]=records
+  if(record.schema==='pact-result/v1' && typeof record.success==='boolean') return record.success?'passed':'failed'
+  if(record.schema==='buf-result/v1' && record.complete===true && Array.isArray(record.breaking)) {
+    return record.breaking.length?'schema-incompatible':'schema-compatible'
+  }
+  return 'unknown'
 }

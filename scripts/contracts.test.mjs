@@ -16,3 +16,16 @@ test('public impact excludes private consumers and only links existing nodes',()
   expect(JSON.stringify(output)).not.toContain('secret')
   expect(impact(report,rows).items[0].links[0].href).toBeNull()
 })
+
+import {verification} from './contracts.mjs'
+test('verification belongs to the exact environment and version pair',()=>{
+  const change={api:'a',after:'2'}
+  const consumer={...row,version:'1',environment:'dev'}
+  const result={schema:'pact-result/v1',api:'a',environment:'dev',providerVersion:'2',consumerVersion:'1',service:'web',success:true}
+  expect(verification(change,consumer,[result])).toBe('passed')
+  for(const field of ['providerVersion','consumerVersion','environment','schema']) {
+    expect(verification(change,consumer,[{...result,[field]:'other'}])).toBe('unknown')
+  }
+  expect(verification(change,consumer,[{...result,schema:'buf-result/v1',complete:true,breaking:[]}])).toBe('schema-compatible')
+  expect(verification(change,consumer,[{...result,schema:'buf-result/v2'}])).toBe('unknown')
+})
