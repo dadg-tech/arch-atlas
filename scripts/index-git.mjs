@@ -1,3 +1,4 @@
+import { matchGlob, validateRule } from './path-v1.mjs'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -5,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 
 const projectsPath = fileURLToPath(new URL('../projects/', import.meta.url))
 const format = '--format=%x1e%H%x00%P%x00%as%x00%s'
-const logOptions = ['--name-only', '-z', '--date=short', '--no-color', '--no-notes', '--no-show-signature', '--no-diff-merges', format]
+const defaultLogOptions = ['--name-only', '-z', '--date=short', '--no-color', '--no-notes', '--no-show-signature', '--no-diff-merges', format]
 const identifier = /^[\w-]+$/
 const metadataFields = new Map([['watched_paths', 'watchedPaths'], ['kb_refs', 'kbRefs'], ['adr', 'adr']])
 const unique = (values) => [...new Set(values)]
@@ -132,13 +133,49 @@ function readStories(directory) {
     })
 }
 
+export function pathCoverage(model, files, version = 'legacy') {
+  if (!['legacy', 'v1'].includes(version)) throw new Error('unsupported_version')
+  for (const node of model) {
+    for (const rule of node.watchedPaths) {
+      const error = version === 'v1' && validateRule(rule)
+      if (error) throw new Error(node.id + ': ' + error)
+    }
+  }
+  const match = version === 'legacy' ? matchesPath : (rule, file) => matchGlob(file, rule)
+  const byFile = new Map()
+  const uncovered = []
+  const overlaps = []
+  for (const file of new Set(files)) {
+    const nodes = model.filter(node => node.watchedPaths.some(rule => match(rule, file))).map(node => node.id)
+    byFile.set(file, nodes)
+    if (!nodes.length) uncovered.push(file)
+    if (nodes.length > 1) overlaps.push({ file, nodes })
+  }
+  return { byFile, summary: { version, files: byFile.size, uncovered, overlaps } }
+}
+
+export function previewPaths(model, files) {
+  const before = pathCoverage(model, files)
+  const after = pathCoverage(model, files, 'v1')
+  const changes = []
+  for (const [file, oldNodes] of before.byFile) {
+    const newNodes = after.byFile.get(file)
+    if (JSON.stringify(oldNodes) === JSON.stringify(newNodes)) continue
+    const suggestions = model.flatMap(node => node.watchedPaths
+      .filter(rule => !rule.includes('*') && file.startsWith(rule + '/') && !matchGlob(file, rule))
+      .map(rule => ({ node: node.id, rule, useDirectory: rule + '/' })))
+    changes.push({ file, oldNodes, newNodes, suggestions })
+  }
+  return { before: before.summary, after: after.summary, changes }
+}
+
 export function makeIndex(project, drift, model, commits, stories, mergeMembership = new Map()) {
+  const coverage = pathCoverage(model, commits.flatMap(commit => commit.files), project.pathRules)
   const modelById = new Map(model.map((node) => [node.id, node]))
   const indexed = commits.map(({ parents, ...commit }) => ({
     ...commit,
     pr: mergeMembership.get(commit.sha) ?? prNumber(commit.subject),
-    nodes: model.filter((node) => node.watchedPaths.some((pattern) =>
-      commit.files.some((file) => matchesPath(pattern, file)))).map(({ id }) => id),
+    nodes: model.filter(node => commit.files.some(file => coverage.byFile.get(file).includes(node.id))).map(node => node.id),
   }))
   const groups = new Map()
   for (const commit of indexed) {
@@ -203,7 +240,7 @@ export function makeIndex(project, drift, model, commits, stories, mergeMembersh
       recentCommits: touchingCommits.slice(0, 8),
     }]
   }))
-  return { project, drift, commits: indexed, tasks, nodes }
+  return { project, drift, commits: indexed, tasks, nodes, coverage: coverage.summary }
 }
 
 export function resolveProjectMetadata(config, likec4Meta = {}, overrideRepo, pathExists = existsSync) {
@@ -230,7 +267,7 @@ export function resolveProjectMetadata(config, likec4Meta = {}, overrideRepo, pa
   return config
 }
 
-function indexProject(slug) {
+function indexProject(slug, preview = false) {
   const directory = join(projectsPath, slug)
   const chronicle = join(directory, 'chronicle')
   const config = JSON.parse(readFileSync(join(directory, 'atlas.json'), 'utf8'))
@@ -241,6 +278,13 @@ function indexProject(slug) {
     : {}
   const resolved = resolveProjectMetadata(config, likec4Meta, override)
   const repoPath = resolved.repoPath
+  if (preview) {
+    const model = parseModel(readFileSync(join(directory, 'model.c4'), 'utf8'))
+    const files = git(repoPath, ['ls-tree', '-r', '-z', '--name-only', 'HEAD']).split('\0').filter(Boolean)
+    console.log(JSON.stringify(previewPaths(model, files), null, 2))
+    return
+  }
+  const logOptions = config.pathRules === 'v1' ? ['--no-renames', ...defaultLogOptions] : defaultLogOptions
   const commits = parseLog(git(repoPath, ['log', '-n', '120', '--topo-order', ...logOptions]))
   const stories = readStories(join(chronicle, 'stories'))
   for (const revision of unique(stories.flatMap((story) => story.commits))) {
@@ -293,10 +337,12 @@ if (import.meta.main) {
         if (entry.isDirectory() && await Bun.file(join(projectsPath, entry.name, 'atlas.json')).exists()) indexProject(entry.name)
       }
     }
+  } else if (args.length === 2 && args[0] === '--preview-paths' && identifier.test(args[1])) {
+    indexProject(args[1], true)
   } else if (args.length === 2 && args[0] === '--project' && identifier.test(args[1])) {
     indexProject(args[1])
   } else {
-    console.error('Usage: bun scripts/index-git.mjs --project <slug> | --all')
+    console.error('Usage: bun scripts/index-git.mjs --project <slug> | --preview-paths <slug> | --all')
     process.exitCode = 1
   }
 }
