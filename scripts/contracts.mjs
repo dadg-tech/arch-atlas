@@ -17,5 +17,25 @@ export function consumers(rows, operation, {publicOnly=false}={}) {
 
 if (import.meta.main) {
   const rows = JSON.parse(readFileSync(process.argv[2],'utf8'))
-  console.log(JSON.stringify(consumers(rows,null,{publicOnly:process.argv.includes('--public')}),null,2))
+  const options={publicOnly:process.argv.includes('--public')}
+  const input=process.argv[3]
+  const json=file=>JSON.parse(readFileSync(file,'utf8'))
+  const model=process.argv[4] && !process.argv[4].startsWith('--') ? json(process.argv[4]) : {}
+  console.log(JSON.stringify(input && !input.startsWith('--') ? impact(json(input),rows,
+    {...options,slug:model.slug,nodes:Object.keys(model.nodes??{})}) : consumers(rows,null,options),null,2))
+}
+
+export function impact(report,rows,options={}) {
+  if(report.schema!=='contracts/v1'||report.status!=='compared') return {status:'unknown',items:[]}
+  const items=report.changes.map(change=>{
+    const links=consumers(rows,change,options).map(row=>{
+      const node=options.nodes?.includes(row.node)?row.node:null
+      const query=new URLSearchParams({node,rule:change.rule,version:change.after})
+      const href=node && options.slug ? '/project/'+encodeURIComponent(options.slug)+'/?'+query : null
+      return {service:row.service,owner:row.owner,source:row.source,kind:row.kind,kb_ref:row.kb_ref,
+        node,href,adr:row.adr,verification:'unknown'}
+    })
+    return {change,links}
+  })
+  return {status:'compared',items}
 }
