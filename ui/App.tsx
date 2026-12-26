@@ -536,7 +536,10 @@ function Workspace({ bundle, initialView, projects, bridge, onProject }: Project
   useLayoutEffect(() => updatePath(project.slug, viewId), [project.slug, viewId])
   useEffect(() => {
     const target = defaultView(views, initialView)
-    if (target) chooseView(target.id)
+    const requested = clampId(new URLSearchParams(location.search).get('node'))
+    if (requested && bestView(views, target, requested)) {
+      receive({ protocol: ATLAS_PROTOCOL, type: 'host:navigate', nodeId: requested, viewId: target?.id })
+    } else if (target) chooseView(target.id)
     // Apply URL targets from popstate without resetting locally chosen views.
   }, [initialView, views])
   useLayoutEffect(() => {

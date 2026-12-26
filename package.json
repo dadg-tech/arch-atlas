@@ -7,7 +7,7 @@
     "build": "bun scripts/build-atlas.mjs",
     "index": "bun scripts/build-atlas.mjs --data-only",
     "validate": "likec4 validate --layout",
-    "test": "bun test scripts/index-git.test.mjs scripts/build-atlas.test.mjs ui/bridge.test.ts ui/semantics.test.ts",
+    "test": "bun test scripts/contracts.test.mjs scripts/index-git.test.mjs scripts/build-atlas.test.mjs ui/bridge.test.ts ui/semantics.test.ts",
     "likec4:start": "likec4 start --port 5199 --listen 127.0.0.1 --title \"DADG Arch Atlas\" --customization ./likec4.customization.tsx"
   },
   "devDependencies": {
