@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 
 const projectsPath = fileURLToPath(new URL('../projects/', import.meta.url))
 const format = '--format=%x1e%H%x00%P%x00%as%x00%s'
-const logOptions = ['--name-only', '-z', '--date=short', '--no-color', '--no-notes', '--no-show-signature', '--no-diff-merges', format]
+const defaultLogOptions = ['--name-only', '-z', '--date=short', '--no-color', '--no-notes', '--no-show-signature', '--no-diff-merges', format]
 const identifier = /^[\w-]+$/
 const metadataFields = new Map([['watched_paths', 'watchedPaths'], ['kb_refs', 'kbRefs'], ['adr', 'adr']])
 const unique = (values) => [...new Set(values)]
@@ -284,6 +284,7 @@ function indexProject(slug, preview = false) {
     console.log(JSON.stringify(previewPaths(model, files), null, 2))
     return
   }
+  const logOptions = config.pathRules === 'v1' ? ['--no-renames', ...defaultLogOptions] : defaultLogOptions
   const commits = parseLog(git(repoPath, ['log', '-n', '120', '--topo-order', ...logOptions]))
   const stories = readStories(join(chronicle, 'stories'))
   for (const revision of unique(stories.flatMap((story) => story.commits))) {

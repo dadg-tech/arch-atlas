@@ -121,3 +121,32 @@ test('preview explains directory migration, uncovered files and overlaps without
   expect(makeIndex({pathRules:'v1'}, {}, nodes, commits, []).commits[0].nodes).toEqual(['shared'])
   expect(() => pathCoverage(nodes, [], 'v2')).toThrow('unsupported_version')
 })
+
+test('v1 attributes a rename to both the old and new paths', async () => {
+  const { mkdtempSync, mkdirSync, copyFileSync, writeFileSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { execFileSync } = await import('node:child_process')
+  const cwd = mkdtempSync(tmpdir() + '/atlas-rename-')
+  try {
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+      '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd })
+    git('init', '-q')
+    git('config', 'diff.renames', 'true')
+    writeFileSync(cwd + '/old.ts', 'example')
+    git('add', 'old.ts')
+    git('commit', '-qm', 'before')
+    git('mv', 'old.ts', 'new.txt')
+    git('commit', '-qm', 'move')
+    mkdirSync(cwd + '/scripts')
+    for (const file of ['index-git.mjs', 'path-v1.mjs']) copyFileSync(new URL(file, import.meta.url), cwd + '/scripts/' + file)
+    const dir = cwd + '/projects/demo'
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(dir + '/atlas.json', JSON.stringify({ slug: 'demo', repoPath: cwd, defaultBranch: 'HEAD', pathRules: 'v1' }))
+    writeFileSync(dir + '/model.c4', "model { system = app 'Demo' { metadata { watched_paths ['*.ts'] } } }")
+    execFileSync(process.execPath, ['scripts/index-git.mjs', '--project', 'demo'], { cwd })
+    const index = await Bun.file(dir + '/chronicle/git-index.json').json()
+    expect(index.commits[0].files).toEqual(['new.txt', 'old.ts'])
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
+})
