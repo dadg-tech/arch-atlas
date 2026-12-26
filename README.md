@@ -107,3 +107,15 @@ Use `src/` for that meaning under v1.
 Set `"pathRules": "v1"` in atlas.json after reviewing the preview.
 Without this field the index keeps legacy matching.
 The index coverage summary counts unique files in indexed commits, which can include removed paths.
+
+## Contract impact
+
+Run bun scripts/contracts.mjs consumers.json changes.json model.json --public.
+Omit changes and model for a flat list. Use api, method, path, service, owner, kb_ref, source and kind
+(manual, import or test) per consumer. Only explicit public visibility is exported in public mode.
+The optional model supplies slug, nodes keyed by ID and normalized results. Pact and Buf envelopes
+use pact-result/v1 and buf-result/v1 with api, providerVersion, service, consumerVersion and environment.
+Pact requires a boolean success. Buf requires complete and a breaking array and reports schema status only.
+
+Run bun scripts/contracts.mjs --dependencies dependencies.json known.json on dependency-cruiser JSON.
+Known edges use from and to paths. Suggested imports need confirmation before joining the registry.
